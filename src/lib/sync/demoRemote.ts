@@ -1,3 +1,4 @@
+import { refusal } from '../limits'
 import { isLocked } from '../lock'
 import { emptyDb, type Db, type Profile, type Reading, type Row, type Slip, type Table } from '../types'
 import { RemoteError, type Remote, type Signal } from './remote'
@@ -55,13 +56,12 @@ function stamp(): string {
   return new Date(last).toISOString()
 }
 
-const mark = (db: Db, user: string, book: string): Reading | undefined =>
-  Object.values(db.readings)
-    .filter((r) => r.user_id === user && r.book_id === book && !r.deleted_at)
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]
+/** Every live reading of someone in a book: a note found in any of them stays found. */
+const marks = (db: Db, user: string, book: string): Reading[] =>
+  Object.values(db.readings).filter((r) => r.user_id === user && r.book_id === book && !r.deleted_at)
 
 function fold(db: Db, slip: Slip, viewer: string): Slip {
-  const locked = isLocked(slip, viewer, mark(db, viewer, slip.book_id))
+  const locked = isLocked(slip, viewer, marks(db, viewer, slip.book_id))
   return { ...slip, locked, body: locked ? null : slip.body }
 }
 
@@ -105,6 +105,13 @@ export function create(): Remote {
 
     async signUp() {
       throw new RemoteError('El ensayo no crea cuentas', true)
+    },
+    async resetPassword() {
+      throw new RemoteError('El ensayo no tiene contraseñas', true)
+    },
+    async setPassword() {},
+    onRecovery() {
+      return () => {}
     },
     async ensureProfile() {},
     async invite() {
@@ -155,6 +162,9 @@ export function create(): Remote {
       const before = rows[row.id] as (Row<T> & Partial<Slip>) | undefined
       const owner = (row as { user_id?: string }).user_id ?? (table === 'profiles' ? row.id : me)
       if (owner !== me && table !== 'books') throw new RemoteError('Eso no es tuyo', true)
+      // The same checks as the tables in Postgres: what Supabase would refuse, the rehearsal refuses too.
+      const refused = refusal(table, row)
+      if (refused) throw new RemoteError(`No cumple la regla de ${table}.${refused}`, true)
       const next = { ...row, updated_at: stamp() } as Row<T> & Partial<Slip & Profile>
       delete next.locked
       if (table === 'slips') {

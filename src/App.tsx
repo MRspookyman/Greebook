@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router'
 import { loadRemote, type Remote } from '@/lib/sync/remote'
-import { closeStore, openStore, sync, useDb, useSyncStatus } from '@/lib/sync/store'
-import { SessionContext, useSession } from './session'
+import { closeStore, getDb, openStore, sync, useDb, useSyncStatus } from '@/lib/sync/store'
+import { SessionContext, useRecovery, useSession } from './session'
 import { pendingInvite } from '@/lib/invite'
+import { snuffCandle } from '@/lib/actions'
 import { isLit } from '@/lib/model'
 import { clearCandleNotice, showCandleNotice } from '@/lib/ongoing'
 import { disablePush, reclaimPush } from '@/lib/push'
@@ -12,6 +13,7 @@ import { toast } from '@/ui/toast'
 import { Toaster } from '@/ui/Toaster'
 import { Nav } from '@/ui/Nav'
 import { Login } from '@/screens/Login'
+import { NewPassword } from '@/screens/NewPassword'
 import { Welcome } from '@/screens/Welcome'
 import { Room } from '@/screens/Room'
 import { Evening } from '@/screens/Evening'
@@ -63,14 +65,14 @@ function BrowserAppearance() {
   const letterYear = pathname.startsWith('/carta/') ? pathname.split('/')[2] : undefined
   const title = letterYear ? `La carta de ${letterYear}` : bookId ? db.books[bookId]?.title ?? 'Libro' : ({
     '/': 'Velas', '/mesilla': 'Mesita', '/estanteria': 'Estantería',
-    '/velada': 'Velada', '/notas': 'Las notas', '/anadir': 'Añadir un libro', '/ajustes': 'Tu vela',
+    '/velada': 'Velada', '/notas': 'Las notas', '/anadir': 'Añadir un libro', '/ajustes': 'Tú',
   } as Record<string, string>)[pathname]
   useLayoutEffect(() => {
     document.title = title ? `Greenbook · ${title}` : 'Greenbook'
     const update = () => {
       const surface = pathname === '/velada' ? document.querySelector('.night') : document.documentElement
       const color = getComputedStyle(surface ?? document.documentElement).getPropertyValue('--bg').trim()
-      document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', color)
+      document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', color))
     }
     update()
     const scheme = window.matchMedia('(prefers-color-scheme: dark)')
@@ -89,6 +91,7 @@ export default function App() {
   const [readyFor, setReadyFor] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
   const ready = !!userId && readyFor === userId
+  const { recovering, done: recovered } = useRecovery(remote)
 
   useEffect(() => {
     let alive = true
@@ -144,6 +147,8 @@ export default function App() {
         <Blank />
       ) : !userId ? (
         <Login remote={remote} />
+      ) : recovering ? (
+        <NewPassword remote={remote} onDone={recovered} />
       ) : !ready ? (
         <Blank />
       ) : (
@@ -190,11 +195,20 @@ function Gate({ userId }: { userId: string }) {
   // While my candle burns, the phone carries a notice that counts the time, like a timer's.
   const litAt = me?.candle_lit_at ?? null
   const pausedAt = me?.candle_paused_at ?? null
-  const candleBook = me?.candle_reading_id ? db.books[db.readings[me.candle_reading_id]?.book_id ?? '']?.title : undefined
+  const candleReading = me?.candle_reading_id ? db.readings[me.candle_reading_id] : undefined
+  const candleBook = candleReading ? db.books[candleReading.book_id] : undefined
   useEffect(() => {
-    if (litAt && isLit({ candle_lit_at: litAt }, Date.now())) void showCandleNotice(litAt, candleBook ?? null, pausedAt)
+    if (litAt && isLit({ candle_lit_at: litAt }, Date.now())) void showCandleNotice(litAt, candleBook?.title ?? null, pausedAt)
     else void clearCandleNotice()
-  }, [litAt, candleBook, pausedAt])
+  }, [litAt, candleBook?.title, pausedAt])
+  // A candle whose book is gone (taken off the shelf, maybe on the other phone) could never be blown out: the
+  // evening screen has nothing to show. It goes out by itself, with no evening saved.
+  const stranded = !!litAt && (!candleReading || !!candleReading.deleted_at || !candleBook || !!candleBook.deleted_at)
+  useEffect(() => {
+    if (!stranded || !getDb().profiles[userId]?.candle_lit_at) return
+    snuffCandle()
+    toast('Tu vela se ha apagado: ese libro ya no está en tu mesita.')
+  }, [stranded, userId])
   // Nothing of yours stays on the lock screen of a phone you have signed out of.
   useEffect(() => () => void clearCandleNotice(), [])
 

@@ -14,6 +14,9 @@ export function Login({ remote }: { remote: Remote }) {
   /** Making a new account instead of entering an existing one. */
   const [creating, setCreating] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  /** Asking for a link to choose a new password, and whether it has been sent. */
+  const [forgot, setForgot] = useState(false)
+  const [sent, setSent] = useState(false)
 
   async function enter(who: string, secret: string) {
     setBusy(true)
@@ -47,9 +50,22 @@ export function Login({ remote }: { remote: Remote }) {
     }
     setBusy(false)
   }
+  async function sendReset() {
+    setBusy(true)
+    setError(null)
+    try {
+      await remote.resetPassword(email.trim())
+      setSent(true)
+      setForgot(false)
+    } catch {
+      // Supabase also refuses when too many emails went out in the last hour, so no blaming the network.
+      setError('No he podido mandar el correo. Revisa el email o prueba otra vez dentro de un rato.')
+    }
+    setBusy(false)
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    void (creating ? create() : enter(email, password))
+    void (forgot ? sendReset() : creating ? create() : enter(email, password))
   }
   const invited = !!pendingInvite()
 
@@ -91,6 +107,12 @@ export function Login({ remote }: { remote: Remote }) {
         <form onSubmit={submit} className="mt-9 flex flex-col gap-4">
           {invited && <p className="text-[17px]">Te han invitado a leer. {creating ? 'Crea tu cuenta' : 'Entra o crea tu cuenta'} y os emparejo al momento.</p>}
           {confirm && <p role="status" className="text-[17px]">Te he mandado un correo para confirmar la cuenta. Ábrelo y vuelve a entrar aquí.</p>}
+          {forgot && <p className="text-[17px]">Escribe tu email y te mando un enlace para elegir una contraseña nueva.</p>}
+          {sent && (
+            <p role="status" className="text-[17px]">
+              Si ese email tiene cuenta, te llegará un correo con un enlace. Ábrelo y elige tu contraseña nueva.
+            </p>
+          )}
           <div>
             <label className="label" htmlFor="email">
               Email
@@ -106,38 +128,55 @@ export function Login({ remote }: { remote: Remote }) {
               onChange={(event) => setEmail(event.currentTarget.value)}
             />
           </div>
-          <div>
-            <label className="label" htmlFor="password">
-              Contraseña
-            </label>
-            <input
-              id="password"
-              className="field"
-              type="password"
-              autoComplete={creating ? 'new-password' : 'current-password'}
-              minLength={creating ? 6 : undefined}
-              required
-              value={password}
-              onChange={(event) => setPassword(event.currentTarget.value)}
-            />
-          </div>
+          {!forgot && (
+            <div>
+              <label className="label" htmlFor="password">
+                Contraseña
+              </label>
+              <input
+                id="password"
+                className="field"
+                type="password"
+                autoComplete={creating ? 'new-password' : 'current-password'}
+                minLength={creating ? 6 : undefined}
+                required
+                value={password}
+                onChange={(event) => setPassword(event.currentTarget.value)}
+              />
+              {!creating && (
+                <button
+                  type="button"
+                  className="btn btn-text mt-1 !px-0"
+                  onClick={() => {
+                    setForgot(true)
+                    setSent(false)
+                    setConfirm(false)
+                    setError(null)
+                  }}
+                >
+                  ¿Has olvidado la contraseña?
+                </button>
+              )}
+            </div>
+          )}
           {error && (
             <p role="alert" className="text-[16px] text-danger">
               {error}
             </p>
           )}
           <button className="btn btn-primary mt-2" disabled={busy}>
-            {busy ? 'Abriendo…' : creating ? 'Crear mi cuenta' : 'Entrar'}
+            {forgot ? (busy ? 'Mandando…' : 'Mandarme el enlace') : busy ? 'Abriendo…' : creating ? 'Crear mi cuenta' : 'Entrar'}
           </button>
           <button
             type="button"
             className="btn btn-text self-center"
             onClick={() => {
-              setCreating(!creating)
+              if (forgot) setForgot(false)
+              else setCreating(!creating)
               setError(null)
             }}
           >
-            {creating ? 'Ya tengo cuenta' : 'Es mi primera vez: crear una cuenta'}
+            {forgot ? 'Volver a entrar con mi contraseña' : creating ? 'Ya tengo cuenta' : 'Es mi primera vez: crear una cuenta'}
           </button>
         </form>
       )}

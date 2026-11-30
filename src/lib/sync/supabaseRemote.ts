@@ -1,17 +1,28 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, FunctionsHttpError } from '@supabase/supabase-js'
 import type { Book, Profile, Reading, Session, Slip } from '../types'
 import { RemoteError, type Remote } from './remote'
 
 const PAGE = 1000
 const RETRY = new Set([401, 408, 429])
 
-/** Rejected data fails for good; anything else (no network, expired session, server down) is retried. */
+/**
+ * Rejected data fails for good; anything else (expired session, server down) is retried. Status 0 means the
+ * request never got an answer: that is the network, not the server.
+ */
 function failure(error: { message: string }, status = 0): RemoteError {
-  return new RemoteError(error.message, status >= 400 && status < 500 && !RETRY.has(status))
+  return new RemoteError(error.message, status >= 400 && status < 500 && !RETRY.has(status), status === 0)
 }
 
 export function create(): Remote {
   const supabase = createClient(import.meta.env.VITE_SUPABASE_URL!, import.meta.env.VITE_SUPABASE_ANON_KEY!)
+  // Back from a «forgot password» link the client signs you in and says so once, perhaps before anyone listens.
+  let recovering = false
+  const recovery = new Set<() => void>()
+  supabase.auth.onAuthStateChange((event) => {
+    if (event !== 'PASSWORD_RECOVERY') return
+    recovering = true
+    recovery.forEach((listener) => listener())
+  })
 
   /** Rows changed since the cursor, oldest first, paging past PostgREST's row cap. */
   async function since<T>(table: 'books' | 'readings' | 'sessions', cursor: string | undefined): Promise<T[]> {
@@ -53,6 +64,20 @@ export function create(): Remote {
       const { data, error } = await supabase.auth.signUp({ email, password })
       if (error) throw failure(error, error.status)
       return !!data.session
+    },
+    async resetPassword(email) {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin })
+      if (error) throw failure(error, error.status)
+    },
+    async setPassword(password) {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw failure(error, error.status)
+      recovering = false
+    },
+    onRecovery(listener) {
+      if (recovering) listener()
+      recovery.add(listener)
+      return () => void recovery.delete(listener)
     },
     async ensureProfile() {
       const { error, status } = await supabase.rpc('ensure_profile')
@@ -126,7 +151,8 @@ export function create(): Remote {
     async notify(what, ref) {
       // A notice is a courtesy. Whatever goes wrong, the store decides whether it is worth another try.
       const { error } = await supabase.functions.invoke('avisar', { body: { what, ref } })
-      if (error) throw failure(error)
+      // An HTTP error carries the response; a fetch error never got one.
+      if (error) throw failure(error, error instanceof FunctionsHttpError ? (error.context as Response).status : 0)
     },
 
     channel(me, partner, on) {

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { del, get, set } from 'idb-keyval'
 import { emptyDb, type Db, type Row, type Table } from '../types'
-import { advance, keyOf, mergePull, uploadOrder, type Cursors } from './merge'
+import { advance, keyOf, mergePull, parentsOf, uploadOrder, type Cursors } from './merge'
 import { RemoteError, type Channel, type Notice, type Remote, type Signal } from './remote'
 
 /**
@@ -10,6 +10,8 @@ import { RemoteError, type Channel, type Notice, type Remote, type Signal } from
  * - Every write replaces the row locally and marks it «dirty».
  * - `sync()` uploads dirty rows (ids are born on the phone and everything is an upsert, so retrying is
  *   harmless), then pulls what changed and folds it in without touching rows still waiting to go up.
+ * - A row the server refuses for good is never dropped on its own: it waits, set aside, until you retry
+ *   or discard it. So do the rows that hang on it, which the server would refuse too.
  * - The whole thing is one object in IndexedDB per person: for two readers it stays tiny.
  */
 
@@ -18,29 +20,55 @@ export type Call =
   | { id: string; kind: 'open'; slip: string; loved: boolean | null }
   | { id: string; kind: 'notify'; what: Notice; ref: string }
 
+/** A row the server refused, kept here as it was. */
+interface Held {
+  key: string
+  /** What the server said; empty for a row held only because the one it hangs on was refused. */
+  reason: string
+  /** The refused row this one waits on. */
+  after?: string
+}
+
 interface Local {
   v: 1
   db: Db
   dirty: string[]
   calls: Call[]
   cursors: Cursors
+  held: Held[]
+}
+
+/** A change the server would not take, with how many others wait on it. */
+export interface Refusal {
+  key: string
+  table: Table
+  id: string
+  reason: string
+  /** Changes held back with it because they hang on it. */
+  waiting: number
 }
 
 export interface SyncStatus {
   /** Changes made here that the server doesn't have yet. */
   pending: number
-  /** The last attempt could not reach the server. */
+  /** The last attempt found no network. */
   offline: boolean
+  /** There is network but the server keeps failing; it is retried on its own, a little later each time. */
+  failing: boolean
+  /** Changes the server refused: each waits for you to retry or discard it. */
+  refused: Refusal[]
 }
 
-const fresh = (): Local => ({ v: 1, db: emptyDb(), dirty: [], calls: [], cursors: {} })
+const fresh = (): Local => ({ v: 1, db: emptyDb(), dirty: [], calls: [], cursors: {}, held: [] })
+const calm: SyncStatus = { pending: 0, offline: false, failing: false, refused: [] }
 /** Where a person's copy of everything lives on this device. */
 export const storageKey = (userId: string) => `gb:${userId}`
 
 let remote: Remote | null = null
 let me = ''
 let local = fresh()
-let status: SyncStatus = { pending: 0, offline: false }
+let status = calm
+let shownHeld = local.held
 let channel: Channel | null = null
 let channelWith = ''
 let problem: ((message: string) => void) | null = null
@@ -52,10 +80,27 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener)
 }
 
+function setStatus(changes: Partial<SyncStatus>) {
+  if (Object.entries(changes).some(([name, value]) => status[name as keyof SyncStatus] !== value)) {
+    status = { ...status, ...changes }
+  }
+}
+
 function emit() {
   // Notices for the partner are not changes of yours: they don't count as something waiting.
-  const pending = local.dirty.length + local.calls.filter((call) => call.kind === 'open').length
-  if (pending !== status.pending) status = { ...status, pending }
+  setStatus({ pending: local.dirty.length + local.calls.filter((call) => call.kind === 'open').length })
+  if (local.held !== shownHeld) {
+    shownHeld = local.held
+    setStatus({
+      refused: local.held
+        .filter((held) => !held.after)
+        .map(({ key, reason }) => {
+          const at = key.indexOf(':')
+          const waiting = local.held.filter((held) => held.after === key).length
+          return { key, table: key.slice(0, at) as Table, id: key.slice(at + 1), reason, waiting }
+        }),
+    })
+  }
   listeners.forEach((listener) => listener())
 }
 
@@ -75,6 +120,7 @@ function saveSoon() {
 
 export const getDb = () => local.db
 export const getMe = () => me
+export const getSyncStatus = () => status
 
 /** The whole local copy; it is replaced (never mutated) on every change. */
 export function useDb(): Db {
@@ -82,7 +128,7 @@ export function useDb(): Db {
 }
 
 export function useSyncStatus(): SyncStatus {
-  return useSyncExternalStore(subscribe, () => status)
+  return useSyncExternalStore(subscribe, getSyncStatus)
 }
 
 /** Live signals from the partner («guiño»). */
@@ -100,10 +146,13 @@ export function sendSignal(signal: Signal) {
 /** Saves a row here and queues it for the server. */
 export function save<T extends Table>(table: T, row: Row<T>) {
   const key = keyOf(table, row.id)
+  // Changing a refused row is trying again: it goes back in the queue, and what waited on it with it.
+  const back = local.held.filter((held) => held.key === key || held.after === key).map((held) => held.key)
   local = {
     ...local,
     db: { ...local.db, [table]: { ...local.db[table], [row.id]: row } },
-    dirty: local.dirty.includes(key) ? local.dirty : [...local.dirty, key],
+    dirty: [...new Set([...local.dirty, ...back, key])],
+    held: back.length ? local.held.filter((held) => !back.includes(held.key)) : local.held,
   }
   saveSoon()
   emit()
@@ -127,6 +176,45 @@ export function enqueue(call: Call) {
   saveSoon()
   emit()
   syncSoon()
+}
+
+/** A refused change and everything held back because of it. */
+const groupOf = (key: string) => local.held.filter((held) => held.key === key || held.after === key).map((held) => held.key)
+
+/** Sends a refused change again as it is now, with what waits on it. */
+export function retryRefused(key: string) {
+  const group = groupOf(key)
+  if (!group.length) return
+  group.forEach((k) => backoff.delete(k))
+  local = {
+    ...local,
+    dirty: [...new Set([...local.dirty, ...group])],
+    held: local.held.filter((held) => !group.includes(held.key)),
+  }
+  saveSoon()
+  emit()
+  void sync()
+}
+
+/** Lets a refused change go, and what waited on it: the server's version comes back instead. */
+export function discardRefused(key: string) {
+  const group = groupOf(key)
+  if (!group.length) return
+  const db = { ...local.db }
+  for (const k of group) {
+    const at = k.indexOf(':')
+    const table = k.slice(0, at) as Table
+    // A profile always exists on the server: the pull brings it back. Anything else may never have got there.
+    if (table === 'profiles') continue
+    const rows = { ...db[table] }
+    delete rows[k.slice(at + 1)]
+    db[table] = rows as never
+  }
+  // Fetch the truth again from scratch.
+  local = { ...local, db, held: local.held.filter((held) => !group.includes(held.key)), cursors: {} }
+  saveSoon()
+  emit()
+  void sync()
 }
 
 // ── Syncing ──
@@ -156,13 +244,60 @@ export function sync(): Promise<void> {
   return running
 }
 
-function forget(key: string) {
-  local = { ...local, dirty: local.dirty.filter((k) => k !== key) }
+// When the server fails (not the network), each thing is tried again a little later each time, up to a limit.
+const FIRST_RETRY = 2_000
+const LAST_RETRY = 5 * 60_000
+const PULL = 'pull'
+/** What failed on the server side, by queue key (or `call:<id>`, or `pull`), and when to try it again. */
+const backoff = new Map<string, { tries: number; at: number }>()
+let retry: ReturnType<typeof setTimeout> | undefined
+
+function later(key: string) {
+  const tries = (backoff.get(key)?.tries ?? 0) + 1
+  backoff.set(key, { tries, at: Date.now() + Math.min(FIRST_RETRY * 2 ** (tries - 1), LAST_RETRY) })
 }
 
-/** Sends dirty rows and queued calls, oldest dependencies first. Returns whether the partner should look. */
+const resting = (key: string, now: number) => (backoff.get(key)?.at ?? 0) > now
+
+/** Wakes the queue when the first thing waiting on the server is due again. */
+function scheduleRetry() {
+  clearTimeout(retry)
+  retry = undefined
+  for (const key of backoff.keys()) {
+    const gone = key.startsWith('call:')
+      ? !local.calls.some((call) => `call:${call.id}` === key)
+      : key !== PULL && !local.dirty.includes(key)
+    if (gone) backoff.delete(key)
+  }
+  if (!backoff.size || status.offline) return
+  const due = Math.min(...[...backoff.values()].map((entry) => entry.at))
+  retry = setTimeout(() => void sync(), Math.max(0, due - Date.now()))
+}
+
+/** No network at all, as opposed to a server that answers but fails. */
+function unreachable(error: unknown) {
+  return !navigator.onLine || !(error instanceof RemoteError) || error.network
+}
+
+function forget(key: string) {
+  local = { ...local, dirty: local.dirty.filter((k) => k !== key) }
+  backoff.delete(key)
+}
+
+function hold(key: string, reason: string, after?: string) {
+  forget(key)
+  local = { ...local, held: [...local.held.filter((held) => held.key !== key), { key, reason, after }] }
+}
+
+/**
+ * Sends dirty rows and queued calls, oldest dependencies first. Returns whether the partner should look.
+ * Without network it stops at once; a failing server only holds up the row that failed and what hangs on it.
+ */
 async function flush(server: Remote): Promise<boolean> {
   let told = false
+  const now = Date.now()
+  /** Rows that did not go up this time: what points to them waits too. */
+  const behind = new Set<string>()
   for (const { table, id } of uploadOrder(local.dirty)) {
     const key = keyOf(table, id)
     const row = local.db[table][id]
@@ -170,32 +305,54 @@ async function flush(server: Remote): Promise<boolean> {
       forget(key)
       continue
     }
+    const parents = parentsOf(table, row)
+    const refused = local.held.find((held) => parents.includes(held.key))
+    if (refused) {
+      // The server would refuse it too (it points to nothing it has): keep it with the one it hangs on.
+      hold(key, '', refused.after ?? refused.key)
+      continue
+    }
+    if (resting(key, now) || parents.some((parent) => behind.has(parent))) {
+      behind.add(key)
+      continue
+    }
     try {
       await server.push(table, row)
     } catch (error) {
-      if (!(error instanceof RemoteError) || !error.permanent) throw error
-      // The server will never take this: drop it here and fetch the truth again from scratch.
-      const rows = { ...local.db[table] }
-      delete rows[id]
-      local = { ...local, db: { ...local.db, [table]: rows }, cursors: {} }
-      forget(key)
-      problem?.('Un cambio no se ha podido guardar')
+      if (unreachable(error)) throw error
+      if (error instanceof RemoteError && error.permanent) {
+        hold(key, error.message)
+        problem?.('Un cambio no se ha podido guardar. Lo tienes en Ajustes.')
+      } else {
+        later(key)
+        behind.add(key)
+      }
       continue
     }
+    backoff.delete(key)
     told = true
     // Changed again while it was on its way: it stays in the queue.
     if (local.db[table][id] === row) forget(key)
   }
   for (const call of [...local.calls]) {
+    const key = `call:${call.id}`
+    // Opening slips keeps its order: one that has to wait holds up the ones after it.
+    if (resting(key, now)) break
     try {
       if (call.kind === 'open') await server.openSlip(call.slip, call.loved)
       else await server.notify(call.what, call.ref)
     } catch (error) {
-      const permanent = error instanceof RemoteError && error.permanent
       // A notice is a courtesy: it waits only while the phone is really offline, and it never holds up
       // anything else (the function may not even be deployed).
-      if (call.kind === 'notify' ? !navigator.onLine : !permanent) break
+      if (call.kind === 'notify') {
+        if (!navigator.onLine) break
+      } else if (unreachable(error)) break
+      else if (!(error instanceof RemoteError && error.permanent)) {
+        later(key)
+        break
+      }
     }
+    backoff.delete(key)
     told ||= call.kind === 'open'
     local = { ...local, calls: local.calls.filter((c) => c.id !== call.id) }
   }
@@ -223,10 +380,11 @@ async function once() {
     const told = await flush(server)
     const pulled = await server.pull(local.cursors)
     if (me !== user) return
+    backoff.delete(PULL)
     const before = local.db.profiles[user]?.partner_id ?? null
     local = {
       ...local,
-      db: mergePull(local.db, new Set(local.dirty), pulled),
+      db: mergePull(local.db, new Set([...local.dirty, ...local.held.map((held) => held.key)]), pulled),
       cursors: advance(local.cursors, pulled),
     }
     // Just paired: everything of theirs is older than my cursors. Start over to bring it all down.
@@ -234,13 +392,17 @@ async function once() {
       local = { ...local, cursors: {} }
       again = true
     }
-    status = { ...status, offline: false }
+    setStatus({ offline: false })
     connect()
     if (told) channel?.send('cambio')
-  } catch {
+  } catch (error) {
     if (me !== user) return
-    status = { ...status, offline: true }
+    const offline = unreachable(error)
+    if (!offline) later(PULL)
+    setStatus({ offline })
   }
+  scheduleRetry()
+  setStatus({ failing: backoff.size > 0 })
   saveSoon()
   emit()
 }
@@ -260,8 +422,9 @@ export async function openStore(server: Remote, userId: string, onProblem: (mess
   problem = onProblem
   local = fresh()
   try {
-    const stored = await get<Local>(storageKey(userId))
-    if (stored?.v === 1 && me === userId) local = stored
+    // Copies saved before refused rows were kept have no `held`.
+    const stored = await get<Omit<Local, 'held'> & Partial<Pick<Local, 'held'>>>(storageKey(userId))
+    if (stored?.v === 1 && me === userId) local = { ...stored, held: stored.held ?? [] }
   } catch {
     // Without IndexedDB (private windows) the app still works for as long as it stays open.
   }
@@ -279,8 +442,11 @@ export function closeStore({ wipe = false } = {}) {
   const user = me
   clearTimeout(saveTimer)
   clearTimeout(soon)
+  clearTimeout(retry)
   clearInterval(heartbeat)
   saveTimer = undefined
+  retry = undefined
+  backoff.clear()
   window.removeEventListener('online', wake)
   document.removeEventListener('visibilitychange', wake)
   window.removeEventListener('pagehide', saveNow)
@@ -289,7 +455,8 @@ export function closeStore({ wipe = false } = {}) {
   channelWith = ''
   me = ''
   local = fresh()
-  status = { pending: 0, offline: false }
+  status = calm
+  shownHeld = local.held
   if (wipe && user) void del(storageKey(user)).catch(() => {})
   emit()
 }

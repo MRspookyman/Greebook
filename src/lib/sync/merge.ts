@@ -1,4 +1,4 @@
-import type { Book, Db, Profile, Reading, Session, Slip, Table } from '../types'
+import type { Book, Db, Profile, Reading, Row, Session, Slip, Table } from '../types'
 
 /** What a pull brings back. Slips always come whole; the rest, only what changed since the cursor. */
 export interface Pulled {
@@ -66,4 +66,12 @@ export function uploadOrder(dirty: Iterable<string>): Array<{ table: Table; id: 
       return { table: key.slice(0, at) as Table, id: key.slice(at + 1) }
     })
     .sort((a, b) => ORDER.indexOf(a.table) - ORDER.indexOf(b.table))
+}
+
+/** The rows this one points to, which the server must have before it will take it. */
+export function parentsOf(table: Table, row: Row): string[] {
+  if (table === 'readings') return [keyOf('books', (row as Reading).book_id)]
+  if (table === 'sessions') return [keyOf('readings', (row as Session).reading_id)]
+  if (table === 'slips') return [keyOf('books', (row as Slip).book_id)]
+  return []
 }

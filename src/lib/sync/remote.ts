@@ -7,11 +7,14 @@ export type Notice = 'vela' | 'papel' | 'hallazgo' | 'final'
 export type Signal = 'cambio' | 'guino'
 
 export class RemoteError extends Error {
-  /** A permanent failure will fail again if retried (rejected data); a temporary one is the network. */
+  /** A permanent failure will fail again if retried (rejected data); a temporary one may pass later. */
   readonly permanent: boolean
-  constructor(message: string, permanent: boolean) {
+  /** The server could not be reached at all (no network), as opposed to a server that answered badly. */
+  readonly network: boolean
+  constructor(message: string, permanent: boolean, network = false) {
     super(message)
     this.permanent = permanent
+    this.network = network
   }
 }
 
@@ -36,6 +39,12 @@ export interface Remote {
   signOut(): Promise<void>
   /** Creates an account. False when the server wants the email confirmed before letting you in. */
   signUp(email: string, password: string): Promise<boolean>
+  /** Emails a link back to the app to choose a new password. */
+  resetPassword(email: string): Promise<void>
+  /** Saves a new password for whoever is signed in. */
+  setPassword(password: string): Promise<void>
+  /** Someone arrived from a «new password» link: signed in, but should choose one first. Called at once if it already happened. */
+  onRecovery(listener: () => void): () => void
   /** Makes sure whoever is signed in has a profile: the first time, nobody has made one for them. */
   ensureProfile(): Promise<void>
   /** My invitation code for whoever reads with me; the same one while it lasts. */

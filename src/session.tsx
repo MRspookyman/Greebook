@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { onSignal, sendSignal, useDb } from '@/lib/sync/store'
 import { toast } from '@/ui/toast'
 import type { Remote } from '@/lib/sync/remote'
@@ -24,6 +24,17 @@ export function usePeople(): { db: Db; me: Profile; partner: Profile | null } {
   const db = useDb()
   const me = db.profiles[userId]
   return { db, me, partner: (me?.partner_id && db.profiles[me.partner_id]) || null }
+}
+
+/**
+ * Back from a «forgot password» email: the link signs you in, and a new password comes before the room.
+ * `done` lets you in, with the new one saved or without changing it.
+ */
+export function useRecovery(remote: Remote | null): { recovering: boolean; done: () => void } {
+  const [recovering, setRecovering] = useState(false)
+  useEffect(() => remote?.onRecovery(() => setRecovering(true)), [remote])
+  const done = useCallback(() => setRecovering(false), [])
+  return { recovering, done }
 }
 
 /** The current time, refreshed while the screen is open: candles burn down and «hace 12 min» moves. */

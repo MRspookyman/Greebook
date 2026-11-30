@@ -17,10 +17,22 @@ describe('las notas', () => {
     expect(isLocked(note(), 'javier', mark('leyendo', 150))).toBe(false)
   })
 
-  it('oculta se lee si ya cerraste el libro, lo dejaste o no lo vas a leer', () => {
+  it('oculta se lee si ya cerraste el libro o lo dejaste', () => {
     expect(isLocked(note(), 'javier', mark('terminado', 300))).toBe(false)
     expect(isLocked(note(), 'javier', mark('dejado', 10))).toBe(false)
-    expect(isLocked(note(), 'javier', null)).toBe(false)
+  })
+
+  it('oculta sigue oculta si quien mira aún no tiene ese libro', () => {
+    expect(isLocked(note(), 'javier', null)).toBe(true)
+    expect(isLocked(note(), 'javier', undefined)).toBe(true)
+    expect(isLocked(note({ hidden: false }), 'javier', null)).toBe(false)
+    expect(isLocked(note({ at: null }), 'javier', null)).toBe(false)
+  })
+
+  it('una nota encontrada no se vuelve a ocultar al releer el libro', () => {
+    expect(isLocked(note(), 'javier', [mark('terminado', 300), mark('leyendo', 10)])).toBe(false)
+    expect(isLocked(note(), 'javier', [mark('leyendo', 10), mark('pendiente', 0)])).toBe(true)
+    expect(isLocked(note(), 'javier', [])).toBe(true)
   })
 
   it('nunca está oculta para quien la escribió, ni si es sobre el libro entero', () => {

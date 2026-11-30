@@ -8,6 +8,7 @@ import '@/styles/theme.css'
 import '@/styles/room.css'
 import '@/styles/library.css'
 import App from './App'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 import { toast } from './ui/toast'
 
 let offered = false
@@ -36,6 +37,8 @@ const updateSW = registerSW({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )
