@@ -27,7 +27,7 @@ export function Spine({ book, ribbons = [], stars, onClick, style }: SpineProps)
       type="button"
       onClick={onClick}
       aria-label={`${book.title}${book.author ? `, de ${book.author}` : ''}${stars ? `, ${stars} de 5 estrellas` : ''}`}
-      className="group relative flex-none origin-bottom rounded-t-[3px] rounded-b-[1px] transition-transform duration-200 ease-out hover:-translate-y-1.5 active:-translate-y-2"
+      className="group relative flex-none origin-bottom rounded-t-[3px] rounded-b-[1px] transition-transform duration-200 ease-out before:absolute before:-inset-x-[1.5px] before:-top-3 before:bottom-0 before:content-[''] hover:-translate-y-1.5 active:-translate-y-2"
       style={{
         width: spine.width,
         height: spine.height,
@@ -56,19 +56,20 @@ export function Spine({ book, ribbons = [], stars, onClick, style }: SpineProps)
         className="absolute inset-x-0 bottom-0 h-5 rotate-180 opacity-60"
         style={{ backgroundImage: BANDS[spine.band] }}
       />
-      <span
-        aria-hidden
-        className={`absolute inset-x-0 top-6 ${stars ? 'bottom-[30px]' : 'bottom-6'} flex items-center justify-center overflow-hidden`}
-        style={{ writingMode: 'vertical-rl' }}
-      >
+      {/* The title runs down the spine: the writing mode sits on the text itself, never on a clamped box,
+          which WebKit would lay out sideways. Its height is given in pixels because WebKit resolves a percentage
+          height of vertical text against the viewport. `text-align` centres it along the spine, so the ellipsis
+          (narrow spines, one line) or the cut (wide ones, two) falls at the end. */}
+      <span aria-hidden className={`absolute inset-x-0 top-6 ${stars ? 'bottom-[30px]' : 'bottom-6'} overflow-hidden`}>
         <span
-          className="max-h-full overflow-hidden px-0.5 text-center leading-[1.05] font-medium"
+          className="mx-auto block overflow-hidden px-0.5 text-center leading-[1.05] font-medium"
           style={{
+            writingMode: 'vertical-rl',
+            height: spine.height - 24 - (stars ? 30 : 24),
             fontSize: spine.width > 40 ? 13.5 : spine.width > 32 ? 12.5 : 11.5,
-            display: '-webkit-box',
-            WebkitLineClamp: spine.width > 38 ? 2 : 1,
-            WebkitBoxOrient: 'vertical',
-            textOverflow: 'ellipsis',
+            ...(spine.width > 38
+              ? { maxWidth: 'calc(2.1em + 4px)' }
+              : { whiteSpace: 'nowrap', textOverflow: 'ellipsis' }),
           }}
         >
           {book.title}

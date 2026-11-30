@@ -49,22 +49,24 @@ export function ShelfCabinet({ id, title, summary, open, controls, archive, chil
   return (
     <section className={`shelf-cabinet ${archive ? 'shelf-cabinet--archive' : ''} ${folded ? 'is-folded' : ''}`}>
       <div className="shelf-cabinet-heading">
-        <button
-          type="button"
-          className="shelf-year"
-          aria-expanded={!folded}
-          aria-controls={panel}
-          onClick={() => toggleFolded(id)}
-        >
-          <span className="shelf-year-name">
-            {title}
-            <span className="shelf-year-star" aria-hidden>
-              ✧
+        <h2 className="shelf-year-heading">
+          <button
+            type="button"
+            className="shelf-year"
+            aria-expanded={!folded}
+            aria-controls={panel}
+            onClick={() => toggleFolded(id)}
+          >
+            <span className="shelf-year-name">
+              {title}
+              <span className="shelf-year-star" aria-hidden>
+                ✧
+              </span>
             </span>
-          </span>
-          <span className="shelf-year-count">{summary}</span>
-          <Chevron size={17} />
-        </button>
+            <span className="shelf-year-count">{summary}</span>
+            <Chevron size={17} />
+          </button>
+        </h2>
         {controls && <div className="shelf-cabinet-controls">{controls}</div>}
       </div>
       <div id={panel} className="shelf-collection" hidden={folded}>

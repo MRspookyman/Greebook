@@ -31,7 +31,7 @@ export function Nav() {
         {item(
           '/ajustes',
           'Tú',
-          <span className="app-nav-avatar" style={{ background: 'var(--me)' }}>
+          <span className="app-nav-avatar" style={{ background: 'var(--me)' }} aria-hidden>
             {me.name.charAt(0).toUpperCase()}
           </span>,
         )}

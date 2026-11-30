@@ -110,15 +110,15 @@ export function YearLetter() {
             3,
           )}
           {letter.favourites.length > 1 && (
-            <ul className="mt-3 flex flex-col gap-1.5 text-[18px]">
+            <ul className="mt-2 flex flex-col text-[18px]">
               {letter.favourites.map((view) => (
                 <li key={view.book.id} className="flex items-center gap-2.5">
                   <span className="flex flex-none items-center -space-x-1">
                     {view.theirs?.rating === 5 && partner && <Wax who="you" />}
                     {view.mine?.rating === 5 && <Wax who="me" />}
                   </span>
-                  <Link to={`/libro/${view.book.id}`} className="min-w-0 truncate italic underline decoration-rule underline-offset-4">
-                    {view.book.title}
+                  <Link to={`/libro/${view.book.id}`} className="flex min-h-11 min-w-0 items-center italic">
+                    <span className="truncate underline decoration-rule underline-offset-4">{view.book.title}</span>
                   </Link>
                 </li>
               ))}

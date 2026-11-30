@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { Placement } from '@/lib/actions'
 import { nightOf } from '@/lib/time'
 import { alreadyPosition, type AlreadyDraft } from '@/lib/already'
+import { PAGES_MAX } from '@/lib/limits'
 import { AlreadyStartedFields } from './AlreadyStarted'
 import type { Status, Unit } from '@/lib/types'
 
@@ -13,8 +14,10 @@ interface Props {
   onDone: (placement: Placement) => void
 }
 
-const CHOICES: Array<{ status: Status; title: string; detail: string }> = [
-  { status: 'leyendo', title: 'Lo empiezo ya', detail: 'Va a la mesita.' },
+/** One question: where it goes, and for a book in hand, whether the bookmark is already somewhere. */
+const CHOICES: Array<{ status: Status; started?: boolean; title: string; detail: string }> = [
+  { status: 'leyendo', title: 'Lo empiezo ahora', detail: 'Va a la mesita, desde la primera página.' },
+  { status: 'leyendo', started: true, title: 'Ya lo tenía empezado', detail: 'Va a la mesita, por donde vas.' },
   { status: 'pendiente', title: 'Para más adelante', detail: 'A la pila de por leer.' },
   { status: 'terminado', title: 'Ya lo leí', detail: 'Directo a la estantería.' },
 ]
@@ -31,26 +34,38 @@ export function PlacementForm({ pages, action = 'Añadir', onDone }: Props) {
   const [started, setStarted] = useState(false)
   const [already, setAlready] = useState<AlreadyDraft>({ position: '', startedOn: '' })
   const count = Number(total)
-  const valid = unit === 'porcentaje' || (Number.isInteger(count) && count > 0 && count <= 20000)
+  const valid = unit === 'porcentaje' || (Number.isInteger(count) && count > 0 && count <= PAGES_MAX)
   const finishedYear = Number(year)
   const yearValid = status !== 'terminado' || (Number.isInteger(finishedYear) && finishedYear > 1900 && finishedYear <= thisYear)
   const size = unit === 'porcentaje' ? 100 : count
   const at = alreadyPosition(already, size)
   const asking = status === 'leyendo' && started
   const alreadyValid = !asking || at != null
+  // Said beside «Añadir» while it can't be pressed, so nobody is left guessing what is missing.
+  const missing = !valid
+    ? total === '' ? 'Falta cuántas páginas tiene tu edición.' : `Las páginas van de 1 a ${PAGES_MAX.toLocaleString('es')}.`
+    : !yearValid
+      ? `Falta el año en que lo leíste (hasta ${thisYear}).`
+      : !alreadyValid
+        ? already.position === '' ? (unit === 'porcentaje' ? 'Falta por qué % vas.' : 'Falta por qué página vas.') : 'Revisa por dónde vas.'
+        : null
+  const why = useId()
 
   return (
     <div className="flex flex-col gap-6">
       <div role="radiogroup" aria-label="¿Dónde lo ponemos?" className="flex flex-col gap-2">
         {CHOICES.map((choice) => {
-          const on = status === choice.status
+          const on = status === choice.status && (choice.status !== 'leyendo' || started === !!choice.started)
           return (
             <button
-              key={choice.status}
+              key={choice.title}
               type="button"
               role="radio"
               aria-checked={on}
-              onClick={() => setStatus(choice.status)}
+              onClick={() => {
+                setStatus(choice.status)
+                setStarted(!!choice.started)
+              }}
               className="flex min-h-[60px] items-center gap-4 rounded-[18px] border-[1.5px] px-4 text-left transition-colors"
               style={{
                 borderColor: on ? 'var(--ink)' : 'var(--rule)',
@@ -109,41 +124,37 @@ export function PlacementForm({ pages, action = 'Añadir', onDone }: Props) {
               inputMode="numeric"
               placeholder="Míralo en la última página"
               value={total}
-              onChange={(event) => setTotal(event.currentTarget.value.replace(/\D/g, '').slice(0, 5))}
+              onChange={(event) => setTotal(event.currentTarget.value.replace(/\D/g, '').slice(0, String(PAGES_MAX).length))}
             />
           </div>
         )}
       </div>
 
-      {status === 'leyendo' && (
-        <div className="flex flex-col gap-3">
-          <div role="radiogroup" aria-label="¿Lo empiezas ahora?" className="flex flex-wrap gap-2">
-            <button type="button" role="radio" className="chip" aria-checked={!started} aria-pressed={!started} onClick={() => setStarted(false)}>
-              Lo empiezo ahora
-            </button>
-            <button type="button" role="radio" className="chip" aria-checked={started} aria-pressed={started} onClick={() => setStarted(true)}>
-              Ya lo tenía empezado
-            </button>
-          </div>
-          {started && <AlreadyStartedFields unit={unit} total={size} today={today} value={already} onChange={setAlready} />}
-        </div>
-      )}
+      {asking && <AlreadyStartedFields unit={unit} total={size} today={today} value={already} onChange={setAlready} />}
 
-      <button
-        className="btn btn-primary"
-        disabled={!valid || !yearValid || !alreadyValid}
-        onClick={() =>
-          onDone({
-            status,
-            unit,
-            total: unit === 'porcentaje' ? 100 : count,
-            finishedYear: status === 'terminado' ? finishedYear : undefined,
-            already: asking && at != null ? { position: at, startedOn: already.startedOn || null } : undefined,
-          })
-        }
-      >
-        {action}
-      </button>
+      <div className="flex flex-col gap-2">
+        <button
+          className="btn btn-primary"
+          disabled={!!missing}
+          aria-describedby={missing ? why : undefined}
+          onClick={() =>
+            onDone({
+              status,
+              unit,
+              total: unit === 'porcentaje' ? 100 : count,
+              finishedYear: status === 'terminado' ? finishedYear : undefined,
+              already: asking && at != null ? { position: at, startedOn: already.startedOn || null } : undefined,
+            })
+          }
+        >
+          {action}
+        </button>
+        {missing && (
+          <p id={why} className="quiet text-center text-[15px]">
+            {missing}
+          </p>
+        )}
+      </div>
     </div>
   )
 }

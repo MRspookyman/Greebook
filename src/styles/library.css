@@ -32,10 +32,6 @@
   margin-top: 5px;
 }
 .shelf-add {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
   flex: none;
   align-self: flex-start;
 }
@@ -171,6 +167,14 @@
   display: flex;
   align-items: center;
 }
+.shelf-year-heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: normal;
+}
 .shelf-year {
   position: relative;
   display: flex;
@@ -278,12 +282,6 @@
   font-family: var(--font-hand);
   font-size: 26px;
   font-weight: 500;
-  color: var(--muted);
-}
-.shelf-waiting-count {
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
   color: var(--muted);
 }
 .shelf-next-book {
@@ -464,16 +462,26 @@
   flex: none;
   margin: 12px 14px 0 0;
 }
+/* «La carta de 2026», at the foot of its year: a line of text, not a riddle of an icon. */
 .shelf-letter {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 44px;
+  margin: 2px 18px 6px auto;
+  width: fit-content;
+  padding-inline: 4px;
+  font-size: 16px;
+  font-style: italic;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 5px;
 }
-.shelf-letter:hover {
-  background: color-mix(in oklab, var(--surface) 45%, transparent);
+.shelf-letter svg {
+  flex: none;
+  color: var(--muted);
 }
 .shelf-year-count {
   line-height: 1.35;
@@ -488,6 +496,10 @@
   width: 15px;
 }
 .shelf-waiting-count {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--muted);
   text-transform: uppercase;
   text-align: right;
 }
@@ -518,14 +530,6 @@
   align-items: center;
   gap: 6px;
 }
-.shelf-empty-add {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  margin-top: 15px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
 .shelf-abandoned {
   margin-top: 32px;
 }
@@ -535,6 +539,13 @@
   margin-bottom: 6px;
 }
 @media (max-width: 359px) {
+  .shelf-waiting-title {
+    font-size: 23px;
+    white-space: nowrap;
+  }
+  .shelf-waiting-count {
+    letter-spacing: 0.06em;
+  }
   .shelf-cabinet-controls {
     margin-right: 7px;
   }

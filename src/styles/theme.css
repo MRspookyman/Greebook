@@ -139,10 +139,32 @@ p {
 button {
   cursor: pointer;
 }
+/* By day the ring is ink (the flame alone is too pale on paper) with the flame glowing around it; by night, flame. */
 :focus-visible {
-  outline: 2px solid var(--flame);
+  outline: 2px solid var(--ink);
   outline-offset: 3px;
   border-radius: 6px;
+}
+@layer base {
+  :focus-visible {
+    box-shadow: 0 0 0 7px color-mix(in oklab, var(--flame) 38%, transparent);
+  }
+  .night :focus-visible {
+    box-shadow: none;
+  }
+}
+.night :focus-visible {
+  outline-color: var(--flame);
+}
+@media (prefers-color-scheme: dark) {
+  :focus-visible {
+    outline-color: var(--flame);
+  }
+  @layer base {
+    :focus-visible {
+      box-shadow: none;
+    }
+  }
 }
 
 /* ── Voice ── */

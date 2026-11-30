@@ -68,8 +68,9 @@ export function Notes() {
       {shown.map((bundle) => {
         const view = views.find((v) => v.book.id === bundle.book.id)
         return (
-          <section key={bundle.book.id} className="mt-8" aria-label={bundle.book.title}>
-            <Link to={`/libro/${bundle.book.id}#papeles`} className="pressable mb-3 flex items-center gap-3">
+          <section key={bundle.book.id} className="mt-8" aria-labelledby={`notas-${bundle.book.id}`}>
+            <h2 id={`notas-${bundle.book.id}`} className="mb-3 leading-normal font-normal tracking-normal">
+            <Link to={`/libro/${bundle.book.id}#papeles`} className="pressable flex items-center gap-3">
               <Cover book={bundle.book} width={34} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[19px] leading-tight">{bundle.book.title}</span>
@@ -83,6 +84,7 @@ export function Notes() {
                 </span>
               </span>
             </Link>
+            </h2>
             <ul className="flex flex-col gap-2.5">
               {bundle.slips.map((slip) => {
                 const own = slip.user_id === me.id
