@@ -10,6 +10,7 @@ interface NotificationPayload {
   body: string
   url: string
   tag?: string
+  quiet?: boolean
 }
 let server: Promise<ApplicationServer> | undefined
 

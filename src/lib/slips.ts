@@ -1,11 +1,29 @@
 import { isLocked, positionFor } from './lock'
-import type { Book, Db, Reading, Slip } from './types'
+import type { Book, Db, Reading, Slip, Thing } from './types'
 
 /**
  * What is written in a book now: notes. The letters and predictions of the first versions are no longer
  * shown anywhere (they stay in the database, untouched).
  */
 const liveSlips = (db: Db) => Object.values(db.slips).filter((slip) => !slip.deleted_at && (slip.kind === 'nota' || slip.kind === 'cita'))
+
+const liveThings = (db: Db) => Object.values(db.slips).filter((slip) => !slip.deleted_at && slip.kind === 'cosa' && slip.at != null)
+
+/** The things left between the pages of a book, in reading order. */
+export function thingsOf(db: Db, bookId: string): Slip[] {
+  return liveThings(db)
+    .filter((slip) => slip.book_id === bookId)
+    .sort((a, b) => a.at! - b.at! || a.created_at.localeCompare(b.created_at))
+}
+
+/** What a thing is, in words: for whoever can't see it, and wherever it is only named. */
+export function thingName(thing: Thing | null | undefined): string {
+  if (!thing) return 'algo'
+  if (thing.type === 'foto') return 'una foto'
+  if (thing.type === 'dibujo') return 'un dibujo'
+  if (thing.type === 'entrada') return `una entrada: ${thing.title}`
+  return { amapola: 'una amapola', violeta: 'una violeta', helecho: 'un helecho' }[thing.flower] ?? 'una flor'
+}
 
 /** Where a slip sits, said in the reader's own terms: «p. 150», «36 %». Empty when it has no page. */
 export function slipPlace(slip: Pick<Slip, 'at' | 'page'>, reader: Pick<Reading, 'unit' | 'total'> | undefined): string {
@@ -32,7 +50,7 @@ export function reviewsOf(db: Db, bookId: string): Slip[] {
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
-/** A note of theirs I can read and haven't opened. `opening` while this phone still waits for its text. */
+/** A note (or a thing) of theirs I can see and haven't opened. `opening` while this phone still waits for its text. */
 export interface Waiting {
   kind: 'papel'
   book: Book
@@ -40,10 +58,10 @@ export interface Waiting {
   opening: boolean
 }
 
-/** Every note of theirs I can open now, newest first. This is what the room hands back to you. */
+/** Every note or thing of theirs I can open now, newest first. This is what the room hands back to you. */
 export function waitingFor(db: Db, me: string): Waiting[] {
   const out: Waiting[] = []
-  for (const slip of liveSlips(db).sort((a, b) => b.created_at.localeCompare(a.created_at))) {
+  for (const slip of [...liveSlips(db), ...liveThings(db)].sort((a, b) => b.created_at.localeCompare(a.created_at))) {
     const book = db.books[slip.book_id]
     // Only notes between pages are handed over; a review is simply there, in its own place.
     if (slip.user_id === me || !book || book.deleted_at || slip.seen_at || slip.at == null) continue

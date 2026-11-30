@@ -196,6 +196,100 @@ do $$ begin
 end $$;
 commit;
 
+-- ── Cosas entre páginas, la lumbre y el tiempo (0010) ──
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'laura', true);
+insert into books (id, title, pages) values ('10000000-0000-0000-0000-000000000002', 'Nada', 200);
+insert into slips (id, book_id, kind, page, at, body, hidden, thing) values
+  ('50000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'cosa', 100, 0.5, 'del mar', true, '{"type":"foto"}'),
+  ('50000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'cosa', 150, 0.75, '', false, '{"type":"flor","flower":"violeta"}');
+insert into photos (id, data) values ('50000000-0000-0000-0000-000000000001', 'data:image/jpeg;base64,AAAA');
+-- Lo mismo que hace la app al reintentar: un upsert.
+insert into photos (id, data) values ('50000000-0000-0000-0000-000000000001', 'data:image/jpeg;base64,AAAA')
+  on conflict (id) do update set data = excluded.data;
+do $$ begin
+  assert (select photo_for_me('50000000-0000-0000-0000-000000000001')) like 'data:image/jpeg%', 'quien la deja ve su foto';
+  assert pg_temp.fails($q$insert into slips (id, book_id, kind, page, at, body) values
+    (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'cosa', 1, 0.1, 'x')$q$), 'una cosa tiene que decir qué es';
+  assert pg_temp.fails($q$insert into slips (id, book_id, kind, body, thing) values
+    (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'cosa', 'x', '{"type":"foto"}')$q$), 'una cosa está siempre en una página';
+  assert pg_temp.fails($q$insert into slips (id, book_id, kind, page, at, body, thing) values
+    (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'cosa', 1, 0.1, 'x', '{"type":"otra"}')$q$), 'solo las cuatro cosas';
+  assert pg_temp.fails($q$insert into slips (id, book_id, kind, page, at, body, thing) values
+    (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'cosa', 1, 0.1, 'x', '{}')$q$), 'ni una cosa sin tipo';
+  assert pg_temp.fails($q$insert into slips (id, book_id, kind, page, at, body) values
+    (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'nota', 1, 0.1, ' ')$q$), 'una nota sigue necesitando texto';
+  assert pg_temp.fails($q$update photos set data = 'https://example.com/a.jpg'$q$), 'una foto es una imagen, no una dirección';
+  assert pg_temp.fails($q$insert into photos (id, data) values
+    ('40000000-0000-0000-0000-000000000001', 'data:image/png;base64,AAAA')$q$), 'una nota no lleva foto';
+  assert pg_temp.fails($q$update profiles set ember_told_at = now() where id = auth.uid()$q$),
+    'el registro de avisos de la lumbre no se toca desde la app';
+  assert pg_temp.fails($q$update profiles set city = '"Cádiz"' where id = auth.uid()$q$), 'la ciudad lleva sus coordenadas';
+end $$;
+update profiles set ember_left_at = now(), city = '{"name":"Cádiz","lat":36.5,"lon":-6.3}', anniversary = '2020-06-13'
+  where id = auth.uid();
+insert into sessions (id, reading_id, day, from_pos, to_pos, sky)
+  values ('30000000-0000-0000-0000-0000000000aa', '20000000-0000-0000-0000-00000000000a', '2026-11-12', 0, 1, '{"code":61,"temp":11}');
+commit;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'javier', true);
+insert into readings (id, book_id, total, position, status)
+  values ('20000000-0000-0000-0000-0000000000cc', '10000000-0000-0000-0000-000000000002', 400, 100, 'leyendo');
+do $$ begin
+  assert (select locked and body is null and thing is null and kind = 'cosa' from slips_for_me() where id = '50000000-0000-0000-0000-000000000001'),
+    'de una cosa escondida no se sabe ni qué es';
+  assert (select photo_for_me('50000000-0000-0000-0000-000000000001')) is null, 'ni se puede pedir su foto';
+  assert (select count(*) from photos) = 0, 'ni leerla de la tabla';
+  assert (select not locked and body = '' and thing ->> 'flower' = 'violeta' from slips_for_me() where id = '50000000-0000-0000-0000-000000000002'),
+    'una cosa a la vista se ve, aunque no lleve palabras';
+  assert pg_temp.fails($q$insert into photos (id, data) values ('50000000-0000-0000-0000-000000000002', 'data:image/png;base64,AAAA')$q$),
+    'no se pone foto a lo que dejó el otro';
+  assert (select ember_left_at is not null from profiles where id <> auth.uid()), 've la brasa que le han dejado';
+  assert (select sky ->> 'temp' = '11' from sessions where id = '30000000-0000-0000-0000-0000000000aa'), 'y el tiempo de aquella noche';
+end $$;
+update readings set position = 200 where id = '20000000-0000-0000-0000-0000000000cc';
+do $$ begin
+  assert (select not locked and thing ->> 'type' = 'foto' from slips_for_me() where id = '50000000-0000-0000-0000-000000000001'),
+    'al llegar a su página, la encuentra';
+  assert (select photo_for_me('50000000-0000-0000-0000-000000000001')) like 'data:image/jpeg%', 'y ya puede ver la foto';
+end $$;
+select open_slip('50000000-0000-0000-0000-000000000001', true);
+commit;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'intruso', true);
+do $$ begin
+  assert (select count(*) from photos) = 0, 'la tercera cuenta no ve fotos';
+  assert (select photo_for_me('50000000-0000-0000-0000-000000000001')) is null, 'ni las consigue con la función';
+end $$;
+commit;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'laura', true);
+-- Tal como la sube la app: con un upsert de la fila entera.
+insert into slips (id, book_id, kind, page, at, body, hidden, thing, deleted_at) values
+  ('50000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'cosa', 100, 0.5, 'del mar', true, '{"type":"foto"}', now())
+  on conflict (id) do update set deleted_at = excluded.deleted_at;
+do $$ begin
+  assert (select count(*) from photos) = 0, 'al quitar una cosa, su foto se borra de verdad';
+  assert pg_temp.fails($q$insert into photos (id, data) values ('50000000-0000-0000-0000-000000000001', 'data:image/png;base64,AAAA')$q$),
+    'y no se vuelve a subir';
+end $$;
+commit;
+
+begin;
+set local role anon;
+do $$ begin
+  assert pg_temp.fails($q$select photo_for_me('50000000-0000-0000-0000-000000000001')$q$), 'anon no pide fotos';
+  assert pg_temp.fails('select * from photos'), 'anon no lee la tabla de fotos';
+end $$;
+commit;
+
 -- ── Emparejarse desde la app ──
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000000d', 'nuevo.lector@example.com'),

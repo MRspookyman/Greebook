@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Book, Reading, Row, Session, Table } from '../types'
+import type { Book, Photo, Reading, Row, Session, Slip, Table } from '../types'
 import { keyOf, type Pulled } from './merge'
 import { RemoteError, type Remote } from './remote'
-import { closeStore, discardRefused, getDb, getSyncStatus, openStore, retryRefused, save, sync } from './store'
+import { closeStore, discardRefused, forgetRow, getDb, getSyncStatus, openStore, retryRefused, save, sync } from './store'
 
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }))
 
@@ -38,6 +38,79 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
   closeStore()
   vi.useRealTimers()
+})
+
+describe('las fotos', () => {
+  const thing = (id: string, extra: Partial<Slip> = {}) =>
+    ({ id, user_id: 'tu', book_id: 'b', kind: 'cosa', thing: { type: 'foto' }, body: '', deleted_at: null, ...extra }) as Slip
+
+  it('se piden una sola vez, y nunca las de lo que sigue escondido ni las de una flor', async () => {
+    const { remote } = server(() => null)
+    const asked: string[] = []
+    Object.assign(remote, {
+      pull: async () => ({
+        ...nothing,
+        slips: [thing('foto'), thing('escondida', { locked: true, thing: null }), thing('flor', { thing: { type: 'flor', flower: 'violeta' } })],
+      }),
+      photo: async (id: string) => {
+        asked.push(id)
+        return 'data:image/jpeg;base64,AAAA'
+      },
+    })
+    await openStore(remote, 'u', () => {})
+    await sync()
+    await sync()
+    expect(asked).toEqual(['foto'])
+    expect(getDb().photos.foto.data).toContain('AAAA')
+  })
+
+  it('si aún no está subida se vuelve a pedir más tarde, y mientras tanto las demás llegan', async () => {
+    const { remote } = server(() => null)
+    let uploaded = false
+    const asked: string[] = []
+    const many = Array.from({ length: 8 }, (_, i) => thing(`t${i}`))
+    Object.assign(remote, {
+      pull: async () => ({ ...nothing, slips: many }),
+      photo: async (id: string) => {
+        asked.push(id)
+        return id === 't0' && !uploaded ? null : 'data:image/png;base64,AAAA'
+      },
+    })
+    await openStore(remote, 'u', () => {})
+    await sync()
+    expect(Object.keys(getDb().photos)).toHaveLength(7)
+    expect(asked.filter((id) => id === 't0')).toHaveLength(1)
+    uploaded = true
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(getDb().photos.t0).toBeDefined()
+  })
+
+  it('un fallo al pedirlas no estropea la sincronización', async () => {
+    const { remote } = server(() => null)
+    Object.assign(remote, {
+      pull: async () => ({ ...nothing, slips: [thing('foto')] }),
+      photo: async () => {
+        throw new RemoteError('photo_for_me no existe', true)
+      },
+    })
+    await openStore(remote, 'u', () => {})
+    await sync()
+    expect(getDb().slips.foto).toBeDefined()
+    expect(getSyncStatus()).toMatchObject({ offline: false, failing: false })
+  })
+
+  it('una foto sube detrás de su papel, y si lo quitas antes ya no sube', async () => {
+    const { remote, pushed } = server(() => null)
+    await openStore(remote, 'u', () => {})
+    save('photos', { id: 'x' } as Photo)
+    save('slips', thing('x'))
+    save('photos', { id: 'y' } as Photo)
+    save('slips', thing('y'))
+    forgetRow('photos', 'y')
+    await sync()
+    expect(pushed).toEqual(['slips:x', 'slips:y', 'photos:x'])
+    expect(getSyncStatus()).toMatchObject({ pending: 0, refused: [] })
+  })
 })
 
 describe('subir los cambios', () => {

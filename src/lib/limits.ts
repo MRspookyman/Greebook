@@ -20,6 +20,13 @@ export const RATING_MAX = 5
 /** A photo kept as a cover inside the book's row. */
 export const COVER_DATA_MAX = 200_000
 
+/** The words that go with a thing left between pages, and the two lines of a ticket. */
+export const THING_WORDS_MAX = 60
+export const TICKET_TITLE_MAX = 32
+export const TICKET_DETAIL_MAX = 44
+/** A picture left between pages. */
+export const PHOTO_DATA_MAX = 120_000
+
 const whole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value)
 const within = (value: unknown, min: number, max: number): value is number => whole(value) && value >= min && value <= max
 
@@ -80,7 +87,15 @@ export function refusal<T extends Table>(table: T, row: Row<T>): string | null {
     case 'slips':
       if (r.page != null && !within(r.page, 0, Number.MAX_SAFE_INTEGER)) return 'page'
       if (r.at != null && !(typeof r.at === 'number' && r.at >= 0 && r.at <= 1)) return 'at'
+      if (r.kind === 'cosa') {
+        const type = (r.thing as { type?: unknown } | null | undefined)?.type
+        if (r.at == null || !['foto', 'entrada', 'flor', 'dibujo'].includes(String(type)) || JSON.stringify(r.thing).length > 450) return 'thing'
+        return typeof r.body === 'string' && r.body.length <= SLIP_MAX ? null : 'body'
+      }
+      if (r.thing != null) return 'thing'
       return text(r.body, 1, SLIP_MAX) ? null : 'body'
+    case 'photos':
+      return typeof r.data === 'string' && r.data.length <= PHOTO_DATA_MAX && /^data:image\/(jpeg|png|webp);base64,/.test(r.data) ? null : 'data'
     default:
       return null
   }

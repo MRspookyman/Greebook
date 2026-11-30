@@ -39,6 +39,13 @@ describe('sincronizar', () => {
     expect(next.slips.doblado.body).toBe('ya abierto')
   })
 
+  it('una foto se queda mientras esté su papel, o mientras espere subir', () => {
+    const photo = (id: string) => ({ id, user_id: 'yo', data: 'x', created_at: '', updated_at: '', deleted_at: null })
+    const db = { ...emptyDb(), photos: { con: photo('con'), sin: photo('sin'), subiendo: photo('subiendo') } }
+    const next = mergePull(db, new Set([keyOf('photos', 'subiendo')]), { ...nothing, slips: [slip('con', '')] })
+    expect(Object.keys(next.photos).sort()).toEqual(['con', 'subiendo'])
+  })
+
   it('el cursor avanza hasta la fila más reciente de cada tabla', () => {
     const cursors = advance({ readings: '2026-11-10T09:00:00Z' }, {
       ...nothing,
@@ -48,8 +55,8 @@ describe('sincronizar', () => {
   })
 
   it('sube primero el libro, luego el marcapáginas, luego la velada', () => {
-    const order = uploadOrder(['sessions:s', 'profiles:p', 'readings:r', 'slips:x', 'books:b'])
-    expect(order.map((o) => o.table)).toEqual(['books', 'readings', 'sessions', 'slips', 'profiles'])
+    const order = uploadOrder(['sessions:s', 'profiles:p', 'photos:x', 'readings:r', 'slips:x', 'books:b'])
+    expect(order.map((o) => o.table)).toEqual(['books', 'readings', 'sessions', 'slips', 'photos', 'profiles'])
     expect(order[0].id).toBe('b')
   })
 })

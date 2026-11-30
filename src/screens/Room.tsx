@@ -6,19 +6,26 @@ import {
   minutesTonight, waxAfter, type BookView, type ShelfOrder, type Whose,
 } from '@/lib/model'
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
+import { useLivingWall } from '@/lib/ambience'
+import { emberCaught, emberWaiting } from '@/lib/ember'
 import { knowsTheGesture, litOnce } from '@/lib/learned'
 import { markNoticed, useNoticed } from '@/lib/noticed'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { reviewsOf, waitingFor } from '@/lib/slips'
+import { skyFor } from '@/lib/sky'
 import { useSyncStatus } from '@/lib/sync/store'
-import { capital, fmtDay, fmtMinutes, fmtToday, nightOf } from '@/lib/time'
+import { isAnniversary, nowLine, seasonOf, useWeather, weatherOf } from '@/lib/weather'
+import { wearOfAll } from '@/lib/wear'
+import { capital, fmtDay, fmtMinutes, fmtToday, nightOf, parseDay } from '@/lib/time'
 import type { Book, Profile } from '@/lib/types'
 import { letterYears } from '@/lib/letter'
 import { memoryFor, memoryLine } from '@/lib/memory'
 import { usePeople, useNow, useSession, useWink } from '@/session'
 import { Cover, Lying } from '@/ui/Book'
 import { Candle } from '@/ui/Candle'
-import { ReadingStillLife, RoomScene } from '@/ui/RoomArt'
+import { EmberDish } from '@/ui/EmberDish'
+import { ReadingStillLife } from '@/ui/RoomArt'
+import { WindowScene } from '@/ui/WindowScene'
 import { Chevron, Flame, Paper, Plus, Spines, Search, More } from '@/ui/icons'
 import { PendingBooks, ShelfCabinet, ShelfViewSwitch } from '@/ui/Library'
 import { useShelfView } from '@/lib/shelfView'
@@ -66,6 +73,26 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   /** They are reading now: a flame that is not a forgotten one, on a book that is still there. */
   const theirsReading = theirsLit && !theirsForgotten && !!theirBook
 
+  // What is behind the candles: this year's stars, the weather in my city, and the season.
+  const partnerId = partner?.id ?? null
+  const stars = useMemo(
+    () => (section === 'velas' ? skyFor(db, me.id, partnerId, Number(tonight.slice(0, 4))).stars : []),
+    [section, db, me.id, partnerId, tonight],
+  )
+  const outside = useWeather(section === 'velas' ? me.city : null)
+  const living = useLivingWall()
+
+  // An ember left for tonight stands between the candles until it is caught.
+  const emberForMe = emberWaiting(me, partner, now)
+  const emberForThem = emberWaiting(partner, me, now)
+  /** My candle is catching from it: first the spark flies, then the wick takes. Seen here, before going in to the evening. */
+  const [catching, setCatching] = useState<null | 'spark' | 'flame'>(null)
+  const going = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => {
+    clearTimeout(going.current)
+    setCatching(null)
+  }, [section])
+
   const light = () => {
     if (!chosen?.mine) {
       toast('Primero pon un libro en la mesita', { label: 'Añadir', run: () => navigate('/anadir') })
@@ -75,7 +102,14 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     askForCandleNotice()
     litOnce()
     lightCandle(chosen.mine)
-    navigate('/velada')
+    if (emberForMe) {
+      setCatching('spark')
+      going.current = setTimeout(() => {
+        setCatching('flame')
+        navigator.vibrate?.(18)
+        going.current = setTimeout(() => navigate('/velada'), 1500)
+      }, 780)
+    } else navigate('/velada')
   }
   /** The line under «Tú» that fills while the finger is held: the finger itself hides the wick. */
   const meter = useRef<HTMLSpanElement>(null)
@@ -91,7 +125,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const theirMinutes = minutesTonight(sessions, partner, tonight, now)
 
   let line: ReactNode
-  if (mineLit && theirsReading) line = 'Estáis leyendo los dos.'
+  if (catching && partner) line = `Ha prendido con la lumbre de ${partner.name}.`
+  else if (theirsReading && partner && emberCaught(partner, me, now)) line = `La vela de ${partner.name} ha prendido con tu lumbre.`
+  else if (mineLit && theirsReading) line = 'Estáis leyendo los dos.'
   else if (theirsReading && partner) {
     line = (
       <>
@@ -103,6 +139,8 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   else if (mineLit) line = partner ? `Tu vela está encendida. ${partner.name} la ve.` : 'Tu vela está encendida.'
   else if (theirsLit && partner) line = `${partner.name} tiene la vela encendida desde hace rato.`
   else if (!chosen) line = 'Pon un libro en la mesita y enciende tu vela.'
+  else if (emberForMe && partner) line = `${partner.name} te ha dejado lumbre.`
+  else if (partner && shared.at(-1) === tonight) line = 'Esta noche ya tiene su estrella.'
   else line = nights ?? 'Las dos velas esperan.'
   /** Both reading: their candle takes a wink. */
   const canWink = mineLit && !mineForgotten && theirsReading
@@ -133,6 +171,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const notices = [...new Set(waiting.map((thing) => thing.book))].map((book) => ({
     book,
     slips: waiting.filter((thing) => thing.book === book).map((thing) => thing.slip.id),
+    things: waiting.filter((thing) => thing.book === book && thing.slip.kind === 'cosa').length,
   }))
   const allPending = pile(views)
   const allYears = shelves(views)
@@ -158,8 +197,10 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     ...(wanted(view.theirs?.status) ? ['var(--you)'] : []),
     ...(wanted(view.mine?.status) ? ['var(--me)'] : []),
   ]
+  const wear = useMemo(() => (section === 'estanteria' ? wearOfAll(db, views) : null), [section, db, views])
   const item = (wanted: (status?: string) => boolean) => (view: BookView): ShelfItem => ({
     book: view.book,
+    wear: wear?.get(view.book.id),
     ribbons: ribbons(view, wanted),
     // The stars each one gave it, mine first; looking at one person's books, only theirs.
     ratings: [
@@ -254,7 +295,17 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
           }}
         />
         <div className="room-candle-stage">
-        <RoomScene />
+        <WindowScene
+          tonight={tonight}
+          weather={outside && weatherOf(outside.code, outside.wind)}
+          season={seasonOf(parseDay(tonight), me.city?.lat)}
+          south={(me.city?.lat ?? 1) < 0}
+          anniversary={!!partner && (isAnniversary(me.anniversary, tonight) || isAnniversary(partner.anniversary, tonight))}
+          stars={stars}
+          living={living}
+          label={`${outside ? `${nowLine(outside)}. ` : ''}Abrir el cielo de ${partner ? 'vuestras' : 'tus'} noches`}
+          onOpen={() => navigate('/cielo')}
+        />
         <div className="room-candles relative flex items-end justify-center">
           {partner && (
             <div className="flex w-[calc(var(--candle)+36px)] justify-center">
@@ -271,8 +322,14 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               </button>
             </div>
           )}
+          {(emberForMe || emberForThem || catching) && (
+            <span className="ember-between" data-spent={catching === 'flame'}>
+              <EmberDish />
+              <span className="sr-only">{emberForThem ? 'La lumbre que has dejado' : 'La lumbre que te ha dejado'}</span>
+            </span>
+          )}
           <div className="flex w-[calc(var(--candle)+36px)] justify-center">
-            <MyCandle me={me} lit={mineOpen} flame={mineLit} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
+            <MyCandle me={me} catching={catching} lit={mineOpen} flame={mineLit && catching !== 'spark'} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
           </div>
         </div>
         <Plank />
@@ -382,13 +439,13 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       {/* ── Notas por leer: solo el aviso; se leen dentro del libro ── */}
       {notices.length > 0 && partner && (
         <section className="room-note-notices mt-8 flex flex-col gap-2" aria-label="Notas por leer">
-          {notices.map(({ book, slips: { length: count }, slips }, i) => (
+          {notices.map(({ book, slips: { length: count }, slips, things }, i) => (
             <Link key={book.id} to={`/libro/${book.id}#papeles`} onClick={() => markNoticed(me.id, slips)} className="room-note-notice card pressable rise flex items-center gap-3 px-4 py-3" style={{ '--i': i + 2 } as CSSProperties}>
               <Wax who="you" size={13} />
               <span className="min-w-0 flex-1 text-[16.5px] leading-snug">
-                {partner.name} te ha dejado {count === 1 ? 'una nota' : `${count} notas`} en <em>{book.title}</em>
+                {partner.name} te ha dejado {things === 0 ? (count === 1 ? 'una nota' : `${count} notas`) : count === 1 ? 'algo' : `${count} cosas`} en <em>{book.title}</em>
               </span>
-              <span className="quiet flex-none text-[15px] underline decoration-rule underline-offset-4">Leer</span>
+              <span className="quiet flex-none text-[15px] underline decoration-rule underline-offset-4">{things ? 'Ver' : 'Leer'}</span>
             </Link>
           ))}
         </section>
@@ -691,6 +748,8 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
 
 interface MyCandleProps {
   me: Profile
+  /** It has just caught from the ember the other left. */
+  catching: null | 'spark' | 'flame'
   /** The evening is open: touching it goes back to it instead of lighting. */
   lit: boolean
   /** Its flame is burning (an open evening can be paused). */
@@ -708,7 +767,7 @@ interface MyCandleProps {
 }
 
 /** Your candle: hold a finger on it to light it; once lit, a tap takes you back to your evening. */
-function MyCandle({ me, lit, flame, paused, wax, lean, ready, onHold, onLight, onOpen }: MyCandleProps) {
+function MyCandle({ me, catching, lit, flame, paused, wax, lean, ready, onHold, onLight, onOpen }: MyCandleProps) {
   const hold = useHold(onLight)
   useEffect(() => onHold(hold.progress), [hold.progress, onHold])
   const [hint, setHint] = useState(false)
@@ -742,7 +801,9 @@ function MyCandle({ me, lit, flame, paused, wax, lean, ready, onHold, onLight, o
         else if (event.detail === 0) onLight()
       }}
     >
-      <Candle color={me.color} lit={flame} paused={paused} wax={wax} lean={lean} igniting={hold.progress} inviting={ready && !lit} />
+      {/* The spark lands on the wick, wherever tonight's reading has left it. */}
+      {catching && <span aria-hidden className="ember-leap" style={{ '--wick': `${((140 - 86 * wax) / 240) * 100}%` } as CSSProperties} />}
+      <Candle color={me.color} lit={flame} paused={paused} wax={wax} lean={lean} igniting={hold.progress} inviting={ready && !lit} tremble={catching === 'flame' ? 1 : 0} />
       {hint && !lit && <span role="status" className="pointer-events-none absolute inset-x-[-34px] bottom-2 rounded-xl bg-surface px-3 py-2 text-center text-[15px] leading-snug text-ink shadow-sm">Mantén el dedo sobre la mecha hasta que prenda.</span>}
     </button>
   )

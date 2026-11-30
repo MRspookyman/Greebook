@@ -13,7 +13,9 @@ import { ColorPicker } from '@/ui/ColorPicker'
 import { Pairing } from '@/ui/Pairing'
 import { NAME_MAX } from '@/lib/limits'
 import { deliverFile } from '@/lib/backup'
+import { serverKnows } from '@/lib/model'
 import { DataTools } from '@/ui/DataTools'
+import { WindowSettings } from '@/ui/WindowSettings'
 
 /** The little there is to adjust: who you are here. */
 export function Settings() {
@@ -40,7 +42,7 @@ export function Settings() {
   }, [hash])
   const partnerName = partner?.name ?? 'tu pareja'
   const PUSH_LINES: Record<PushState, string> = {
-    on: `Este móvil te avisa cuando ${partnerName} enciende su vela, te deja una nota o encuentra una tuya.`,
+    on: `Este móvil te avisa cuando ${partnerName} enciende su vela, te deja lumbre o algo entre las páginas, o encuentra lo que le dejaste.`,
     off: `Que este móvil te avise cuando ${partnerName} encienda su vela o te deje algo.`,
     denied: 'Los avisos están bloqueados para Greenbook en los ajustes de este móvil.',
     'needs-install': 'En el iPhone los avisos funcionan al añadir Greenbook a la pantalla de inicio (Compartir → Añadir a inicio).',
@@ -131,15 +133,17 @@ export function Settings() {
       )}
 
       <section className="mt-10 border-t border-rule pt-6">
-        <h2 className="title">La velada</h2>
+        <h2 className="title">Lo que se mueve</h2>
         <label className="mt-3 flex min-h-11 items-start gap-3 text-[17px]">
           <input type="checkbox" className="mt-1 h-5 w-5 flex-none accent-[var(--primary)]" checked={livingWall} onChange={(event) => setLivingWall(event.currentTarget.checked)} />
           <span>
-            Pared viva
-            <span className="quiet block text-[16px]">La luz de la vela se dibuja en la pared y unas polillas la rondan. Si notas que gasta batería en veladas largas, quítala en este móvil.</span>
+            Pared y ventana vivas
+            <span className="quiet block text-[16px]">En la velada, la luz de la vela se dibuja en la pared y unas polillas la rondan; en la ventana, la lluvia cae y las hojas vuelan. Si notas que gasta batería, quítalo en este móvil.</span>
           </span>
         </label>
       </section>
+
+      {serverKnows(me) && <WindowSettings />}
 
       <section className="mt-10 border-t border-rule pt-6">
         <h2 className="title">Lo vuestro es vuestro</h2>
@@ -196,6 +200,7 @@ function refusedText(db: Db, { table, id }: Refusal): string {
   if (table === 'readings') return `Tu marcapáginas de «${titleOf(db.readings[id]?.book_id)}»`
   if (table === 'sessions') return `Una velada de «${titleOf(db.readings[db.sessions[id]?.reading_id ?? '']?.book_id)}»`
   if (table === 'slips') return `Una nota en «${titleOf(db.slips[id]?.book_id)}»`
+  if (table === 'photos') return `Una foto en «${titleOf(db.slips[id]?.book_id)}»`
   return 'Tu nombre, tu color o tu vela'
 }
 

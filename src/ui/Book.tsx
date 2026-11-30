@@ -1,6 +1,29 @@
 import { useState, type CSSProperties } from 'react'
 import { spineOf } from '@/lib/shelf'
 import type { Book } from '@/lib/types'
+import type { Wear } from '@/lib/wear'
+
+/** What reading does to a spine: faded cloth, frayed edges, worn corners and creases. The title stays clear of them. */
+function SpineWear({ amount, width: w, height: h, cloth }: { amount: number; width: number; height: number; cloth: string }) {
+  const light = `color-mix(in srgb, ${cloth}, #f6ead0 72%)`
+  const corner = 2.5 + amount * 3.6
+  const crease = (x: number, bend: number) => `M${x} 3C${x + bend} ${h * 0.3} ${x - bend} ${h * 0.65} ${x + bend * 0.4} ${h - 3}`
+  return (
+    <svg className="spine-wear" viewBox={`0 0 ${w} ${h}`} width={w} height={h} fill="none" aria-hidden>
+      <rect width={w} height={h} fill="#e9dcb9" opacity={Math.min(0.24, amount * 0.15)} />
+      <path
+        d={`M0 0H${corner}Q${corner * 0.3} ${corner * 0.35} 0 ${corner * 1.3}ZM${w} 0H${w - corner}Q${w - corner * 0.3} ${corner * 0.4} ${w} ${corner * 1.5}ZM0 ${h}H${corner * 1.1}Q${corner * 0.3} ${h - corner * 0.4} 0 ${h - corner * 1.4}ZM${w} ${h}H${w - corner}Q${w - corner * 0.25} ${h - corner * 0.35} ${w} ${h - corner * 1.1}Z`}
+        fill={light}
+        opacity={Math.min(0.75, 0.25 + amount * 0.35)}
+      />
+      <path d={`M0 .8H${w}M0 ${h - 0.8}H${w}`} stroke={light} strokeWidth={0.6 + amount * 1.3} strokeDasharray="5 1.5 9 2 3 1" opacity={Math.min(0.9, amount)} />
+      <path d={crease(w * 0.13, 1.2)} stroke={light} strokeWidth={0.5 + amount * 0.7} opacity={Math.min(0.85, amount * 1.1)} />
+      {amount > 0.35 && <path d={crease(w * 0.87, -1.1)} stroke={light} strokeWidth={0.4 + amount * 0.7} opacity={Math.min(0.8, amount)} />}
+      {amount > 0.6 && <path d={crease(w * 0.21, -0.9)} stroke={light} strokeWidth=".7" strokeDasharray="24 5 40 8" opacity=".65" />}
+      {amount > 0.8 && <path d={crease(w * 0.79, 1)} stroke={light} strokeWidth=".7" strokeDasharray="38 7 18 4" opacity=".65" />}
+    </svg>
+  )
+}
 
 /** The stamped decoration on a spine: three bindings, so a shelf never looks printed. */
 const BANDS = [
@@ -15,26 +38,34 @@ interface SpineProps {
   ribbons?: string[]
   /** The stars it was given, stamped at the foot of the spine. */
   stars?: number | null
+  /** How much it has been read, and what sticks out of it. */
+  wear?: Wear
   onClick?: () => void
   style?: CSSProperties
 }
 
 /** A book seen from the shelf: cloth, stamped title, and a ribbon for each of you who read it. */
-export function Spine({ book, ribbons = [], stars, onClick, style }: SpineProps) {
+export function Spine({ book, ribbons = [], stars, wear, onClick, style }: SpineProps) {
   const spine = spineOf(book)
   return (
+    <span
+      className="relative isolate block flex-none origin-bottom transition-transform duration-200 ease-out hover:-translate-y-1.5 active:-translate-y-2"
+      style={{ width: spine.width, height: spine.height, ...style }}
+    >
+    {Array.from({ length: wear?.papers ?? 0 }, (_, i) => (
+      <span key={i} aria-hidden className="spine-paper" style={{ left: `${30 + i * 15}%`, height: 13 + ((i * 5) % 7), rotate: `${(i % 2 ? 1 : -1) * (2 + i)}deg` }} />
+    ))}
     <button
       type="button"
       onClick={onClick}
       aria-label={`${book.title}${book.author ? `, de ${book.author}` : ''}${stars ? `, ${stars} de 5 estrellas` : ''}`}
-      className="group relative flex-none origin-bottom rounded-t-[3px] rounded-b-[1px] transition-transform duration-200 ease-out before:absolute before:-inset-x-[1.5px] before:-top-3 before:bottom-0 before:content-[''] hover:-translate-y-1.5 active:-translate-y-2"
+      className="group relative block rounded-t-[3px] rounded-b-[1px] before:absolute before:-inset-x-[1.5px] before:-top-3 before:bottom-0 before:content-['']"
       style={{
         width: spine.width,
         height: spine.height,
         background: spine.cloth.bg,
         color: spine.cloth.ink,
         boxShadow: 'inset 3px 0 4px -2px rgb(255 255 255 / 0.22), inset -4px 0 6px -3px rgb(0 0 0 / 0.5)',
-        ...style,
       }}
     >
       {ribbons.map((color, i) => (
@@ -58,11 +89,12 @@ export function Spine({ book, ribbons = [], stars, onClick, style }: SpineProps)
       />
       {/* The title runs down the spine: the writing mode sits on the text itself, never on a clamped box,
           which WebKit would lay out sideways. Its height is given in pixels because WebKit resolves a percentage
-          height of vertical text against the viewport. `text-align` centres it along the spine, so the ellipsis
+          height of vertical text against the viewport. `mx-auto` would not do: it is `margin-inline`, which on
+          vertical text means above and below, so the sides are named. `text-align` centres it along the spine, so the ellipsis
           (narrow spines, one line) or the cut (wide ones, two) falls at the end. */}
       <span aria-hidden className={`absolute inset-x-0 top-6 ${stars ? 'bottom-[30px]' : 'bottom-6'} overflow-hidden`}>
         <span
-          className="mx-auto block overflow-hidden px-0.5 text-center leading-[1.05] font-medium"
+          className="mr-auto ml-auto block overflow-hidden px-0.5 text-center leading-[1.05] font-medium"
           style={{
             writingMode: 'vertical-rl',
             height: spine.height - 24 - (stars ? 30 : 24),
@@ -80,7 +112,9 @@ export function Spine({ book, ribbons = [], stars, onClick, style }: SpineProps)
           {stars}★
         </span>
       ) : null}
+      {wear && wear.amount > 0 && <SpineWear amount={wear.amount} width={spine.width} height={spine.height} cloth={spine.cloth.bg} />}
     </button>
+    </span>
   )
 }
 

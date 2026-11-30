@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candleNotice, excerpt, finishedNotice, foundNotice, slipNotice } from '../../supabase/functions/_shared/mensajes'
+import { candleNotice, emberNotice, excerpt, finishedNotice, foundNotice, slipNotice } from '../../supabase/functions/_shared/mensajes'
 
 const slip = { name: 'Javier', book: 'Rayuela', bookId: 'b1', kind: 'nota' as const, page: 150, body: 'Cuando llegues aquí, mírame.', locked: false }
 
@@ -33,6 +33,19 @@ describe('avisos', () => {
     expect(foundNotice('Laura', 'Rayuela', 'b1').title).toBe('📄 Laura ha leído tu nota')
     expect(finishedNotice('Laura', 'Rayuela', 'b1', true).body).toBe('Lo habéis cerrado los dos.')
     expect(finishedNotice('Laura', 'Rayuela', 'b1', false).url).toBe('/libro/b1')
+  })
+
+  it('la lumbre llega sin ruido', () => {
+    expect(emberNotice('Laura')).toMatchObject({ title: '🔥 Laura te ha dejado lumbre', url: '/', quiet: true })
+  })
+
+  it('de una cosa nunca se dice qué es ni qué pone, esté escondida o a la vista', () => {
+    for (const locked of [true, false]) {
+      const push = slipNotice({ ...slip, kind: 'cosa', locked })
+      expect(push.title).toBe('🌿 Javier ha dejado algo entre páginas')
+      expect(JSON.stringify(push)).not.toContain('mírame')
+    }
+    expect(foundNotice('Laura', 'Rayuela', 'b1', true).title).toBe('🌿 Laura ha encontrado lo que dejaste')
   })
 
   it('recorta los textos largos', () => {

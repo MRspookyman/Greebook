@@ -10,7 +10,7 @@ estáticos). Nada más.
 1. Supabase → **SQL Editor** → pega entero `supabase/migrations/0001_greenbook.sql` → **Run**. Después, igual,
    `supabase/migrations/0002_siguiente.sql`, `0003_notas_abiertas.sql`, `0004_notas_ocultas.sql`,
    `0005_portadas_con_foto.sql`, `0006_emparejar.sql`, `0007_vela_en_pausa.sql`,
-   `0008_notas_sin_marcapaginas.sql` y `0009_relecturas.sql`.
+   `0008_notas_sin_marcapaginas.sql`, `0009_relecturas.sql` y `0010_habitacion_viva.sql`.
    - **Borra todos los datos anteriores** (libros, sesiones, citas…).
    - Conserva vuestras dos cuentas, los nombres, quién es pareja de quién y un color para cada uno.
 2. Ya está. Entráis con el mismo email y contraseña.
@@ -23,7 +23,7 @@ Limpieza opcional de lo que ya no se usa (no molesta si se queda):
 
 ### Si es un proyecto nuevo
 
-1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0009`).
+1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0010`).
 2. Abre la app y pulsa **Es mi primera vez: crear una cuenta**. La otra persona hace lo mismo en su móvil.
    - Si en Authentication → Sign In / Providers → Email está activado «Confirm email», cada cuenta tiene que
      confirmar su correo antes de entrar. Para dos personas es más cómodo desactivarlo.
@@ -39,6 +39,26 @@ Ejecuta en el SQL Editor solo las migraciones nuevas, en orden (de la `0002` en 
 repetir sin miedo; la `0001` **no**: borra los datos). La `0008` hace que una nota oculta siga oculta, también
 en los avisos, mientras tu pareja no haya puesto su marcapáginas en ese libro. La `0009` es para volver a leer un
 libro: una nota oculta que ya encontraste no se vuelve a ocultar al empezarlo otra vez.
+
+La `0010` es para la habitación viva: las cosas entre páginas (con sus fotos), dejar la lumbre, y el tiempo en la
+ventana. No borra nada. El orden recomendado es:
+
+1. Haz una copia desde **Tú → Vuestros datos**.
+2. Ejecuta `0010_habitacion_viva.sql` en el SQL Editor.
+3. Vuelve a desplegar la función `avisar` (ver «Avisos»), para que sepa avisar de la lumbre y de las cosas.
+4. Despliega la app.
+
+Si la app se publica antes que la migración no se rompe nada: el cielo y los lomos gastados ya funcionan, y lo
+demás aparece cuando la migración esté puesta. Si alguna vez repites la `0004`, la `0008` o la `0009`, ejecuta después la
+`0010`: vuelve a dejar `slips_for_me()` como hace falta para las cosas entre páginas.
+
+### El tiempo de la ventana
+
+Lo da [Open-Meteo](https://open-meteo.com/), gratis para uso no comercial y sin clave: no hay nada que configurar.
+Cada uno elige su ciudad en **Tú → La ventana**. No se usa el GPS. El móvil le manda el nombre que se busca y las
+coordenadas de la ciudad redondeadas (unos 10 km), sin cookies; Open-Meteo puede guardar la IP y esas coordenadas
+en sus registros hasta 90 días. Sin ciudad elegida no se le pide nada. Sus datos son CC BY 4.0 y se citan al pie
+del cielo. Si la app llegara a tener anuncios o suscripciones haría falta su plan de pago.
 
 ### Recuperar la contraseña
 
@@ -82,8 +102,9 @@ lee la fila en el servidor y manda el aviso a su pareja. No hay cron, webhooks n
 5. En cada móvil: pestaña **Tú** (abajo a la derecha) → **Avisos** → **Avisarme en este móvil**. En iPhone hay que añadir antes
    Greenbook a la pantalla de inicio.
 
-Avisa de cuatro cosas: el otro enciende su vela (como mucho una vez cada tres horas), deja una nota (si está
-doblado para ti, el aviso no lleva su texto), encuentra uno tuyo, o termina un libro.
+Avisa de cinco cosas: el otro enciende su vela (como mucho una vez cada tres horas), te deja lumbre (sin sonido, y
+solo si aún no estás leyendo), deja una nota o una cosa entre páginas (si está escondida, el aviso no lleva su texto;
+de una cosa nunca se dice qué es), encuentra algo tuyo, o termina un libro.
 
 > La función no se ha podido ejecutar en el entorno donde se escribió (no había Deno ni un proyecto de
 > Supabase). El texto de los avisos sí está cubierto por tests; el envío reutiliza el módulo que ya

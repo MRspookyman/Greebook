@@ -37,6 +37,7 @@ interface PushPayload {
   body?: string
   url?: string
   tag?: string
+  quiet?: boolean
 }
 
 self.addEventListener('push', (event) => {
@@ -50,6 +51,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       tag: payload.tag,
+      silent: payload.quiet ?? false,
       icon: '/pwa-192x192.png',
       badge: '/pwa-64x64.png',
       data: { url: payload.url ?? '/' },

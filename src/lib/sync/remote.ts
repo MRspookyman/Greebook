@@ -2,7 +2,7 @@ import type { Row, Table } from '../types'
 import type { Cursors, Pulled } from './merge'
 
 /** What the partner should hear about. The server writes the message; the app only says what happened. */
-export type Notice = 'vela' | 'papel' | 'hallazgo' | 'final'
+export type Notice = 'vela' | 'papel' | 'hallazgo' | 'final' | 'lumbre'
 /** What travels live between the two phones and is never stored. */
 export type Signal = 'cambio' | 'guino'
 
@@ -53,6 +53,8 @@ export interface Remote {
   acceptInvite(code: string): Promise<void>
   pull(cursors: Cursors): Promise<Pulled>
   push<T extends Table>(table: T, row: Row<T>): Promise<void>
+  /** The picture of a thing I can see, or null if it is hidden from me or has not been uploaded yet. */
+  photo(id: string): Promise<string | null>
   openSlip(id: string, loved: boolean | null): Promise<void>
   notify(what: Notice, ref: string): Promise<void>
   channel(me: string, partner: string, on: (signal: Signal) => void): Channel

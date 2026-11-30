@@ -1,6 +1,6 @@
 import { fractionOf } from '../lock'
 import { addDays, isoDate, nightOf } from '../time'
-import type { Db, Slip } from '../types'
+import type { Db, Slip, Thing } from '../types'
 
 /**
  * An invented year and a half of reading for the rehearsal, so the shelf has something on it.
@@ -98,6 +98,14 @@ export function story(db: Db, a: string, b: string): Db {
   slip(b, shared, 'nota', 150, 600, 'Cuando llegues aquí, mírame. Sé la cara que vas a poner.', addDays(today, -3), false, true)
   slip(b, shared, 'cita', 198, 600, '«Andábamos sin buscarnos pero sabiendo que andábamos para encontrarnos.»', addDays(today, -2), false)
   slip(a, shared, 'cita', 93, 600, '«Toco tu boca, con un dedo toco el borde de tu boca.»', addDays(today, -6))
+
+  const leave = (user: string, page: number, thing: Thing, body: string, day: string, seen: boolean, hidden: boolean) => {
+    slip(user, shared, 'cosa', page, 600, body, day, seen, hidden)
+    db.slips[uuid(n, 4)].thing = thing
+  }
+  leave(a, 31, { type: 'flor', flower: 'violeta' }, 'del parque', addDays(today, -9), true, false)
+  leave(b, 96, { type: 'entrada', title: 'Cine de verano', detail: '14 de agosto, fila 7' }, 'qué calor hacía', addDays(today, -7), true, true)
+  leave(b, 148, { type: 'flor', flower: 'amapola' }, 'me acordé de ti', addDays(today, -2), false, true)
 
   const mine = uuid(51, 1)
   db.books[mine] = {

@@ -36,6 +36,59 @@ async function load(file: Blob): Promise<{ image: CanvasImageSource; width: numb
   return { image, width: image.naturalWidth, height: image.naturalHeight, done: () => URL.revokeObjectURL(url) }
 }
 
+/** A photo left between pages: a square this big, well under what the server takes. */
+const SQUARE = 640
+const MAX_PHOTO = 90_000
+
+/** The first of these qualities that makes a picture small enough. */
+function squeezed(canvas: HTMLCanvasElement, max: number, qualities: number[]): string {
+  for (const quality of qualities) {
+    const url = canvas.toDataURL('image/jpeg', quality)
+    if (url.length <= max) return url
+  }
+  throw new Error('too big')
+}
+
+/**
+ * Turns a photo into a small square, as a data URL, to leave between pages. It is drawn again from its
+ * pixels, so nothing else that was in the file (where it was taken, say) goes with it.
+ */
+export async function photoFromFile(file: Blob): Promise<string> {
+  const { image, width, height, done } = await load(file)
+  try {
+    if (!width || !height) throw new Error('empty')
+    const side = Math.min(width, height)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = SQUARE
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('canvas')
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(image, (width - side) / 2, (height - side) / 2, side, side, 0, 0, SQUARE, SQUARE)
+    return squeezed(canvas, MAX_PHOTO, [0.8, 0.7, 0.58, 0.46, 0.34, 0.22])
+  } finally {
+    done()
+  }
+}
+
+/** A drawing as a small picture: the ink alone if it fits, or on its paper. */
+export function drawingFromCanvas(drawn: HTMLCanvasElement): string | null {
+  const ink = drawn.toDataURL('image/png')
+  if (ink.length <= MAX_PHOTO) return ink
+  const canvas = document.createElement('canvas')
+  canvas.width = drawn.width
+  canvas.height = drawn.height
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  context.fillStyle = '#f6eed7'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(drawn, 0, 0)
+  try {
+    return squeezed(canvas, MAX_PHOTO, [0.8, 0.6, 0.4])
+  } catch {
+    return null
+  }
+}
+
 /** Turns a photo from the camera or the gallery into a small cover, as a data URL. */
 export async function coverFromFile(file: Blob): Promise<string> {
   const { image, width, height, done } = await load(file)

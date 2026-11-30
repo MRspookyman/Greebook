@@ -1,12 +1,14 @@
 import {
-  AUTHOR_MAX, NAME_MAX, SLIP_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
+  AUTHOR_MAX, NAME_MAX, SLIP_MAX, THING_WORDS_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
 } from './limits'
+import { canLeaveEmber, emberWaiting } from './ember'
 import { fractionOf } from './lock'
-import { currentReading, isLit } from './model'
+import { currentReading, isLit, live, serverKnows } from './model'
 import { isCover } from './photo'
-import { enqueue, getDb, getMe, keep, patch, save } from './sync/store'
+import { enqueue, forgetRow, getDb, getMe, keep, patch, save } from './sync/store'
 import { isoDate, minutesBetween, nightOf, parseDay } from './time'
-import type { Book, Color, Reading, Session, Slip, SlipKind, Status, Unit } from './types'
+import type { Book, City, Color, Reading, Session, Slip, SlipKind, Status, Thing, Unit } from './types'
+import { recentSky } from './weather'
 
 /** Everything the two of you can *do*. Each is a local write; the store takes care of the server. */
 
@@ -20,6 +22,15 @@ export function updateMe({ name, ...changes }: { name?: string; color?: Color; w
   patch('profiles', getMe(), trimmed ? { ...changes, name: trimmed } : changes)
 }
 
+/** The city whose weather my window shows. Null leaves the window without weather. */
+export function chooseCity(city: City | null) {
+  if (serverKnows(getDb().profiles[getMe()])) patch('profiles', getMe(), { city })
+}
+
+export function setAnniversary(day: string | null) {
+  if (serverKnows(getDb().profiles[getMe()])) patch('profiles', getMe(), { anniversary: day })
+}
+
 // ── The candle ──
 
 export function lightCandle(reading: Reading) {
@@ -28,12 +39,15 @@ export function lightCandle(reading: Reading) {
   const already = isLit(me, Date.now())
   // A finished book is read again: the candle is for the new reading.
   const open = reading.status === 'leyendo' ? reading : openBook(reading)
+  const partner = me.partner_id ? getDb().profiles[me.partner_id] : null
+  const ember = !already && emberWaiting(me, partner, Date.now()) ? partner!.ember_left_at : null
   patch('profiles', me.id, {
     // Relighting for another book keeps the same flame burning.
     candle_lit_at: already ? me.candle_lit_at : nowIso(),
     candle_reading_id: open.id,
     // A new flame starts burning; moving a lit one to another book leaves it as it was, paused or not.
     ...(already ? {} : { candle_paused_at: null }),
+    ...(ember ? { ember_caught_at: ember } : {}),
   })
   if (!already) enqueue({ id: uid(), kind: 'notify', what: 'vela', ref: me.id })
 }
@@ -45,6 +59,17 @@ export function chooseCandle(reading: Reading) {
 
 export function snuffCandle() {
   patch('profiles', getMe(), { candle_lit_at: null, candle_paused_at: null })
+}
+
+/** Leaves the other an ember: if they read before the night is over, their candle catches from it. */
+export function leaveEmber(): boolean {
+  const db = getDb()
+  const me = db.profiles[getMe()]
+  const partner = me?.partner_id ? db.profiles[me.partner_id] : null
+  if (!canLeaveEmber(me, partner, live(db.sessions), Date.now())) return false
+  patch('profiles', me.id, { ember_left_at: nowIso() })
+  enqueue({ id: uid(), kind: 'notify', what: 'lumbre', ref: me.id })
+  return true
 }
 
 /** Pauses the evening: the flame goes out for a while and the time stops, but the evening stays open. */
@@ -103,6 +128,9 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
   // An evening from before one already written down tells where the book was then, not where it is now.
   const at = (s: Session) => s.started_at ?? s.created_at
   const later = past && Object.values(getDb().sessions).some((s) => s.reading_id === reading.id && !s.deleted_at && at(s) > began)
+  const me = getDb().profiles[getMe()]
+  // Only for tonight: the weather now says nothing of another night's.
+  const sky = !past && nightOf(new Date(began)) === nightOf(now) && serverKnows(me) ? recentSky(me.city, now.getTime()) : null
   const session: Session = {
     id: uid(),
     reading_id: reading.id,
@@ -113,6 +141,7 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
     from_pos: Math.min(reading.position, position),
     to_pos: position,
     place: placeOrNull(place),
+    ...(sky ? { sky } : {}),
     created_at: stamp,
     updated_at: stamp,
     deleted_at: null,
@@ -468,11 +497,54 @@ export function leaveSlip({ book, kind, page, body, hidden = false }: NewSlip): 
   return slip
 }
 
+export interface NewThing {
+  book: Book
+  /** The page it is left at, in my edition. */
+  page: number
+  thing: Thing
+  words: string
+  /** Its picture, for a photo or a drawing. */
+  picture: string | null
+  hidden: boolean
+}
+
+/** Leaves something between two pages. Null if it has no place in the book to be left at. */
+export function leaveThing({ book, page, thing, words, picture, hidden }: NewThing): Slip | null {
+  const db = getDb()
+  const me = getMe()
+  const total = currentReading(db, me, book.id)?.total ?? book.pages ?? 0
+  const pictured = thing.type === 'foto' || thing.type === 'dibujo'
+  if (!serverKnows(db.profiles[me]) || total <= 0 || page < 0 || page > total || (pictured && !picture)) return null
+  const stamp = nowIso()
+  const slip: Slip = {
+    id: uid(),
+    user_id: me,
+    book_id: book.id,
+    kind: 'cosa',
+    page,
+    at: fractionOf(page, total),
+    body: words.trim().slice(0, THING_WORDS_MAX),
+    seen_at: null,
+    loved: false,
+    hidden,
+    thing,
+    created_at: stamp,
+    updated_at: stamp,
+    deleted_at: null,
+  }
+  save('slips', slip)
+  if (pictured && picture) save('photos', { id: slip.id, user_id: me, data: picture, created_at: stamp, updated_at: stamp, deleted_at: null })
+  enqueue({ id: uid(), kind: 'notify', what: 'papel', ref: slip.id })
+  return slip
+}
+
 export function editSlip(slip: Slip, body: string, hidden: boolean = !!slip.hidden) {
   patch('slips', slip.id, { body: body.trim().slice(0, SLIP_MAX), hidden: hidden && slip.at != null })
 }
 
 export function removeSlip(slip: Slip) {
+  // Its picture goes with it; the server deletes its own copy.
+  if (slip.kind === 'cosa') forgetRow('photos', slip.id)
   patch('slips', slip.id, { deleted_at: nowIso() })
 }
 

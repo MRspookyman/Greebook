@@ -171,6 +171,21 @@ export function keep<T extends Table>(table: T, row: Row<T>) {
   emit()
 }
 
+/** Forgets a row here, along with whatever was still waiting to be sent about it. */
+export function forgetRow(table: Table, id: string) {
+  const rows = { ...local.db[table] }
+  delete rows[id]
+  const key = keyOf(table, id)
+  local = {
+    ...local,
+    db: { ...local.db, [table]: rows },
+    dirty: local.dirty.filter((k) => k !== key),
+    held: local.held.some((held) => held.key === key) ? local.held.filter((held) => held.key !== key) : local.held,
+  }
+  saveSoon()
+  emit()
+}
+
 export function enqueue(call: Call) {
   local = { ...local, calls: [...local.calls, call] }
   saveSoon()
@@ -359,6 +374,39 @@ async function flush(server: Remote): Promise<boolean> {
   return told
 }
 
+/** Pictures asked for and not there yet: whoever left them may still be uploading. When they were asked for. */
+const absent = new Map<string, number>()
+const ASK_AGAIN = 45_000
+const PHOTOS_AT_ONCE = 6
+
+/** Brings the pictures this phone can see and doesn't have, a few at a time. They never hold up anything else. */
+async function bringPhotos(server: Remote, user: string) {
+  const now = Date.now()
+  const missing = Object.values(local.db.slips).filter(
+    (slip) =>
+      (slip.thing?.type === 'foto' || slip.thing?.type === 'dibujo') &&
+      !slip.locked && !slip.deleted_at && !local.db.photos[slip.id] && now - (absent.get(slip.id) ?? 0) > ASK_AGAIN,
+  )
+  for (const slip of missing.slice(0, PHOTOS_AT_ONCE)) {
+    absent.set(slip.id, now)
+    let data: string | null
+    try {
+      data = await server.photo(slip.id)
+    } catch {
+      return
+    }
+    if (me !== user) return
+    // It may have been taken out of the book while its picture was on the way.
+    if (!data || !local.db.slips[slip.id] || local.db.slips[slip.id].deleted_at) continue
+    absent.delete(slip.id)
+    const { id, user_id, created_at, updated_at } = slip
+    local = { ...local, db: { ...local.db, photos: { ...local.db.photos, [id]: { id, user_id, data, created_at, updated_at, deleted_at: null } } } }
+    saveSoon()
+    emit()
+  }
+  if (missing.length > PHOTOS_AT_ONCE) again = true
+}
+
 function connect() {
   const partner = local.db.profiles[me]?.partner_id ?? ''
   if (!remote || partner === channelWith) return
@@ -395,6 +443,9 @@ async function once() {
     setStatus({ offline: false })
     connect()
     if (told) channel?.send('cambio')
+    emit()
+    await bringPhotos(server, user)
+    if (me !== user) return
   } catch (error) {
     if (me !== user) return
     const offline = unreachable(error)
@@ -424,7 +475,7 @@ export async function openStore(server: Remote, userId: string, onProblem: (mess
   try {
     // Copies saved before refused rows were kept have no `held`.
     const stored = await get<Omit<Local, 'held'> & Partial<Pick<Local, 'held'>>>(storageKey(userId))
-    if (stored?.v === 1 && me === userId) local = { ...stored, held: stored.held ?? [] }
+    if (stored?.v === 1 && me === userId) local = { ...stored, db: { ...emptyDb(), ...stored.db }, held: stored.held ?? [] }
   } catch {
     // Without IndexedDB (private windows) the app still works for as long as it stays open.
   }
@@ -447,6 +498,7 @@ export function closeStore({ wipe = false } = {}) {
   saveTimer = undefined
   retry = undefined
   backoff.clear()
+  absent.clear()
   window.removeEventListener('online', wake)
   document.removeEventListener('visibilitychange', wake)
   window.removeEventListener('pagehide', saveNow)

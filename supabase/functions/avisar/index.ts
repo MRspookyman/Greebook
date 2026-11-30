@@ -9,7 +9,7 @@
  */
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { sendToUser } from '../_shared/push.ts'
-import { candleNotice, finishedNotice, foundNotice, slipNotice, type Push } from '../_shared/mensajes.ts'
+import { candleNotice, emberNotice, finishedNotice, foundNotice, slipNotice, type Push } from '../_shared/mensajes.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -20,6 +20,9 @@ const reply = (body: unknown, status = 200) =>
 
 /** At most one «ha encendido su vela» every three hours: a candle's life. */
 const CANDLE_QUIET_MS = 3 * 60 * 60 * 1000
+
+/** News of an ember is only worth giving while it is fresh: one sent late, after being offline, is dropped. */
+const EMBER_NEWS_MS = 60 * 60 * 1000
 
 async function one<T>(query: PromiseLike<{ data: T | null; error: unknown }>): Promise<T | null> {
   const { data, error } = await query
@@ -40,6 +43,17 @@ async function build(admin: SupabaseClient, me: { id: string; name: string }, pa
     return candleNotice(me.name, book?.title ?? null)
   }
 
+  if (what === 'lumbre') {
+    const mine = await one(admin.from('profiles').select('ember_left_at, ember_told_at').eq('id', me.id).maybeSingle())
+    if (!mine?.ember_left_at || mine.ember_told_at === mine.ember_left_at) return null
+    if (Date.now() - new Date(mine.ember_left_at).getTime() > EMBER_NEWS_MS) return null
+    // Already reading: they don't need telling.
+    const theirs = await one(admin.from('profiles').select('candle_lit_at').eq('id', partnerId).maybeSingle())
+    if (theirs?.candle_lit_at) return null
+    await admin.from('profiles').update({ ember_told_at: mine.ember_left_at }).eq('id', me.id)
+    return emberNotice(me.name)
+  }
+
   if (what === 'papel' || what === 'hallazgo') {
     const slip = await one(admin.from('slips').select('id, user_id, book_id, kind, page, body, deleted_at').eq('id', ref).maybeSingle())
     if (!slip || slip.deleted_at) return null
@@ -54,7 +68,7 @@ async function build(admin: SupabaseClient, me: { id: string; name: string }, pa
     }
     // «hallazgo»: I opened a slip my partner wrote.
     if (slip.user_id !== partnerId) return null
-    return foundNotice(me.name, book.title, slip.book_id, slip.kind === 'carta' || slip.kind === 'prediccion')
+    return foundNotice(me.name, book.title, slip.book_id, slip.kind === 'cosa')
   }
 
   if (what === 'final') {

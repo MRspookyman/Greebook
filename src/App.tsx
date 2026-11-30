@@ -22,6 +22,7 @@ import { AddBook } from '@/screens/AddBook'
 import { Settings } from '@/screens/Settings'
 import { Notes } from '@/screens/Notes'
 import { YearLetter } from '@/screens/YearLetter'
+import { Sky } from '@/screens/Sky'
 
 function Blank() {
   return <div className="min-h-dvh bg-bg" aria-busy="true" />
@@ -65,12 +66,12 @@ function BrowserAppearance() {
   const letterYear = pathname.startsWith('/carta/') ? pathname.split('/')[2] : undefined
   const title = letterYear ? `La carta de ${letterYear}` : bookId ? db.books[bookId]?.title ?? 'Libro' : ({
     '/': 'Velas', '/mesilla': 'Mesita', '/estanteria': 'Estantería',
-    '/velada': 'Velada', '/notas': 'Las notas', '/anadir': 'Añadir un libro', '/ajustes': 'Tú',
+    '/velada': 'Velada', '/cielo': 'El cielo', '/notas': 'Las notas', '/anadir': 'Añadir un libro', '/ajustes': 'Tú',
   } as Record<string, string>)[pathname]
   useLayoutEffect(() => {
     document.title = title ? `Greenbook · ${title}` : 'Greenbook'
     const update = () => {
-      const surface = pathname === '/velada' ? document.querySelector('.night') : document.documentElement
+      const surface = pathname === '/velada' || pathname === '/cielo' ? document.querySelector('.night') : document.documentElement
       const color = getComputedStyle(surface ?? document.documentElement).getPropertyValue('--bg').trim()
       document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', color))
     }
@@ -252,6 +253,7 @@ function Gate({ userId }: { userId: string }) {
         <Route path="/estanteria" element={<Room section="estanteria" />} />
         <Route path="/notas" element={<Notes />} />
         <Route path="/carta/:year" element={<YearLetter />} />
+        <Route path="/cielo" element={<Sky />} />
         <Route path="/velada" element={<Evening />} />
         <Route path="/libro/:bookId" element={<BookPage />} />
         <Route path="/anadir" element={<AddBook />} />

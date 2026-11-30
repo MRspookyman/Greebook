@@ -19,7 +19,8 @@ export const JAVIER = '00000000-0000-4000-8000-00000000000b'
 
 const person = (id: string, name: string, color: Profile['color'], partner_id: string): Profile => ({
   id, name, color, partner_id, timezone: 'Europe/Madrid', welcomed_at: null,
-  candle_lit_at: null, candle_reading_id: null, candle_paused_at: null, updated_at: new Date(0).toISOString(),
+  candle_lit_at: null, candle_reading_id: null, candle_paused_at: null,
+  ember_left_at: null, ember_caught_at: null, city: null, anniversary: null, updated_at: new Date(0).toISOString(),
 })
 
 function fresh(): Db {
@@ -32,7 +33,14 @@ function fresh(): Db {
 function read(): Db {
   try {
     const stored = localStorage.getItem(SERVER)
-    if (stored) return JSON.parse(stored) as Db
+    if (stored) {
+      // A rehearsal kept from before gets what has been added since, like a server after its migrations.
+      const db = { ...emptyDb(), ...(JSON.parse(stored) as Db) }
+      for (const [id, profile] of Object.entries(db.profiles)) {
+        db.profiles[id] = { ember_left_at: null, ember_caught_at: null, city: null, anniversary: null, ...profile }
+      }
+      return db
+    }
   } catch {
     // A broken rehearsal starts over.
   }
@@ -62,7 +70,7 @@ const marks = (db: Db, user: string, book: string): Reading[] =>
 
 function fold(db: Db, slip: Slip, viewer: string): Slip {
   const locked = isLocked(slip, viewer, marks(db, viewer, slip.book_id))
-  return { ...slip, locked, body: locked ? null : slip.body }
+  return { ...slip, locked, body: locked ? null : slip.body, thing: locked ? null : (slip.thing ?? null) }
 }
 
 export function create(): Remote {
@@ -170,10 +178,23 @@ export function create(): Remote {
       if (table === 'slips') {
         next.seen_at = before?.seen_at ?? null
         next.loved = before?.loved ?? false
+        if ((row as Slip).deleted_at) delete db.photos[row.id]
+      }
+      if (table === 'photos') {
+        const slip = db.slips[row.id]
+        if (!slip || slip.deleted_at || slip.user_id !== me || slip.kind !== 'cosa') throw new RemoteError('Esa foto no tiene dónde ir', true)
       }
       if (table === 'profiles') next.partner_id = (before as Profile | undefined)?.partner_id ?? null
       rows[row.id] = next
       write(db)
+    },
+
+    async photo(id) {
+      const me = who()
+      const db = read()
+      const slip = db.slips[id]
+      if (!me || !slip || slip.deleted_at || fold(db, slip, me).locked) return null
+      return db.photos[id]?.data ?? null
     },
 
     async openSlip(id, loved) {

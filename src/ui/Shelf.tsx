@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { shelfRows, spineOf } from '@/lib/shelf'
 import type { Book } from '@/lib/types'
+import type { Wear } from '@/lib/wear'
 import { Cover, Spine } from './Book'
 
 export interface ShelfItem {
@@ -9,6 +10,8 @@ export interface ShelfItem {
   ribbons: string[]
   /** The stars each of you gave it, mine first. */
   ratings?: Array<{ color: string; stars: number }>
+  /** What reading has done to it. */
+  wear?: Wear
 }
 
 export function Plank() {
@@ -118,6 +121,7 @@ export function Shelf({ items, onOpen, view = 'lomos' }: ShelfProps) {
                   book={item.book}
                   ribbons={item.ribbons}
                   stars={item.ratings?.[0]?.stars}
+                  wear={item.wear}
                   onClick={() => onOpen(item.book)}
                   style={
                     leans && i === row.length - 1

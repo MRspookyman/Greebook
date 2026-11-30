@@ -27,6 +27,33 @@ function room(): Db {
   return db
 }
 
+describe('las cosas entre páginas en la copia', () => {
+  const photo = (id: string, user_id: string) => ({ id, user_id, data: 'data:image/jpeg;base64,AAAA', created_at: OLD, updated_at: OLD, deleted_at: null })
+  const thing = (id: string, user_id: string, extra: Partial<Slip> = {}) => slip(id, user_id, 'a', { kind: 'cosa', body: '', thing: { type: 'foto' }, ...extra })
+
+  it('vuelven con su foto, aunque no lleven palabras; las de la pareja son cosa suya', () => {
+    const db = room()
+    db.books.a = book('a', 'yo')
+    db.slips = { mia: thing('mia', 'yo'), suya: thing('suya', 'tu') }
+    db.photos = { mia: photo('mia', 'yo'), suya: photo('suya', 'tu') }
+    const here = room()
+    here.books.a = book('a', 'yo')
+    const plan = planRestore(here, readBackup(JSON.stringify(makeBackup(db, 'yo'))), 'yo')
+    expect(plan.rows.map(({ table, row }) => `${table}:${row.id}`)).toEqual(['slips:mia', 'photos:mia'])
+    expect(plan.missing).toMatchObject({ slips: 1, photos: 1 })
+    expect(plan.notMine).toBe(2)
+  })
+
+  it('una copia de antes se lee igual, y lo escondido no dice ni qué es', () => {
+    const old = JSON.parse(JSON.stringify(makeBackup(room(), 'yo')))
+    delete old.db.photos
+    expect(readBackup(JSON.stringify(old)).db.photos).toEqual({})
+    const db = room()
+    db.slips.suya = thing('suya', 'tu', { locked: true })
+    expect(makeBackup(db, 'yo').db.slips.suya).toMatchObject({ body: null, thing: null })
+  })
+})
+
 describe('hacer la copia', () => {
   it('lleva todo con versión y fecha, pero no el texto de las notas de la pareja que aún están dobladas', () => {
     const db = room()
@@ -82,11 +109,11 @@ describe('recuperar una copia', () => {
     const plan = planRestore(here, { ...makeBackup(copy, 'yo'), db: copy }, 'yo')
     const written = plan.rows.map(({ table, row }) => `${table}:${row.id}`)
     expect(written).toEqual(['books:b', 'readings:ra', 'sessions:s1', 'slips:n1'])
-    expect(plan.missing).toEqual({ books: 1, readings: 0, sessions: 1, slips: 1 })
-    expect(plan.newer).toEqual({ books: 0, readings: 1, sessions: 0, slips: 0 })
+    expect(plan.missing).toEqual({ books: 1, readings: 0, sessions: 1, slips: 1, photos: 0 })
+    expect(plan.newer).toEqual({ books: 0, readings: 1, sessions: 0, slips: 0, photos: 0 })
     // c was added by someone who is not the two of us; rb, s2 and n2 are the partner's.
     expect(plan.notMine).toBe(4)
-    expect(plan.inCopy).toEqual({ books: 3, readings: 3, sessions: 2, slips: 2 })
+    expect(plan.inCopy).toEqual({ books: 3, readings: 3, sessions: 2, slips: 2, photos: 0 })
     expect(countsText(plan.missing)).toBe('1 libro, 1 velada y 1 nota')
   })
 

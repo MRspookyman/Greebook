@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react'
-import { openSlip, rateReading } from '@/lib/actions'
+import { openSlip, rateReading, removeSlip } from '@/lib/actions'
 import { fractionOf } from '@/lib/lock'
-import { fmtPosition, type BookView } from '@/lib/model'
-import { papersOf, reviewsOf, slipPlace } from '@/lib/slips'
+import { fmtPosition, serverKnows, type BookView } from '@/lib/model'
+import { papersOf, reviewsOf, slipPlace, thingName, thingsOf } from '@/lib/slips'
+import { fmtDay, isoDate } from '@/lib/time'
 import type { Slip } from '@/lib/types'
 import { usePeople } from '@/session'
-import { Paper } from '@/ui/icons'
+import { Cover } from '@/ui/Book'
+import { Heart, Lock, Paper, Plus } from '@/ui/icons'
+import { Keepsake } from '@/ui/Keepsake'
+import { LeaveThing } from '@/ui/LeaveThing'
+import { PullOut } from '@/ui/PullOut'
 import { Sheet } from '@/ui/Sheet'
 import { SlipPaper } from '@/ui/SlipPaper'
 import { Stars } from '@/ui/Stars'
@@ -100,6 +105,10 @@ export function BookSlips({ view }: { view: BookView }) {
   const { book, mine, theirs } = view
   const [writing, setWriting] = useState<null | { editing?: Slip }>(null)
   const papers = useMemo(() => papersOf(db, book.id), [db, book.id])
+  const things = useMemo(() => thingsOf(db, book.id), [db, book.id])
+  const [leaving, setLeaving] = useState(false)
+  /** The thing being looked at, and whether it was still in the book when it was touched. */
+  const [looking, setLooking] = useState<{ id: string; inside: boolean } | null>(null)
   const name = partner?.name ?? 'Tu pareja'
 
   const place = (reading?: BookView['mine']) =>
@@ -107,6 +116,10 @@ export function BookSlips({ view }: { view: BookView }) {
   const myAt = place(mine)
   const theirAt = partner ? place(theirs) : null
   const readable = (slip: Slip) => slip.user_id === me.id || (!slip.locked && slip.body != null)
+  const inView = things.filter((slip) => readable(slip) && slip.thing)
+  const further = things.filter((slip) => !inView.includes(slip))
+  const marks = [...papers, ...things]
+  const looked = looking ? db.slips[looking.id] : undefined
   const ahead = papers.filter((slip) => !readable(slip)).length
   const unread = papers.filter((slip) => slip.user_id !== me.id && readable(slip) && !slip.seen_at).length
 
@@ -130,18 +143,18 @@ export function BookSlips({ view }: { view: BookView }) {
           Entre páginas
         </h2>
 
-        {papers.length > 0 && (
+        {marks.length > 0 && (
           <div className="mb-4">
-            {/* The book as a line: a dot where each note sits (hollow while it is hidden from me), and a ribbon for each bookmark. */}
+            {/* The book as a line: a dot where each note sits and a diamond for each thing (hollow while it is hidden from me), and a ribbon for each bookmark. */}
             <div className="relative h-9" aria-hidden>
               <div className="absolute inset-x-0 top-[22px] h-[3px] rounded-full bg-rule" />
               {myAt != null && <div className="absolute top-[22px] left-0 h-[3px] rounded-full bg-ink/30" style={{ width: `${myAt * 100}%` }} />}
-              {papers.map((slip) => {
+              {marks.map((slip) => {
                 const color = slip.user_id === me.id ? 'var(--me)' : 'var(--you)'
                 return (
                   <span
                     key={slip.id}
-                    className="absolute top-[17px] h-[13px] w-[13px] -translate-x-1/2 rounded-full"
+                    className={`absolute top-[17px] -translate-x-1/2 ${slip.kind === 'cosa' ? 'h-[12px] w-[12px] rotate-45 rounded-[2px]' : 'h-[13px] w-[13px] rounded-full'}`}
                     style={{
                       left: left(slip.at!),
                       background: readable(slip) ? color : 'var(--bg)',
@@ -163,14 +176,57 @@ export function BookSlips({ view }: { view: BookView }) {
             </div>
             <p className="quiet mt-1 text-[15px]">
               {[
-                papers.length === 1 ? 'Una nota' : `${papers.length} notas`,
+                papers.length > 0 && (papers.length === 1 ? 'Una nota' : `${papers.length} notas`),
                 unread > 0 && (unread === 1 ? 'una sin leer' : `${unread} sin leer`),
                 ahead > 0 && (ahead === 1 ? `una te espera más adelante` : `${ahead} te esperan más adelante`),
+                things.length > 0 && (things.length === 1 ? 'una cosa' : `${things.length} cosas`),
               ]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(' · ')
+                .replace(/^una cosa/, 'Una cosa')}
             </p>
           </div>
+        )}
+
+        {inView.length > 0 && (
+          <ul className="collage mb-4" aria-label="Lo que habéis dejado dentro">
+            {inView.map((slip) => {
+              const own = slip.user_id === me.id
+              const inside = !own && !slip.seen_at
+              const where = [own ? 'Tú' : name, slipPlace(slip, mine ?? (own ? undefined : theirs))].filter(Boolean).join(' · ')
+              return (
+                <li key={slip.id}>
+                  <button
+                    type="button"
+                    className="pressable"
+                    aria-label={inside ? `${name} ha dejado algo${slipPlace(slip, mine) && `, ${slipPlace(slip, mine)}`}. Sacarlo` : `${thingName(slip.thing)}${slip.body ? `, «${slip.body}»` : ''}. ${where}`}
+                    onClick={() => setLooking({ id: slip.id, inside })}
+                  >
+                    {inside ? (
+                      <span className="collage-peek"><span className="relative block"><Cover book={book} width={72} /></span></span>
+                    ) : (
+                      <Keepsake thing={slip.thing!} words={slip.body ?? ''} picture={db.photos[slip.id]?.data} scale={slip.thing!.type === 'entrada' ? 0.72 : 0.8} />
+                    )}
+                    <span className={`collage-place ${inside ? '!text-flame-ink' : ''}`}>{inside ? 'Algo asoma' : where}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {further.length > 0 && (
+          <ul className="mb-4 flex flex-col gap-2.5">
+            {further.map((slip) => (
+              <li key={slip.id} className="note note-closed flex items-center gap-3">
+                <span aria-hidden className="absolute inset-y-0 left-0 w-[6px]" style={{ background: 'var(--you)' }} />
+                <Lock size={18} className="flex-none opacity-50" />
+                <p className="text-[16px] leading-snug">
+                  {[`Algo de ${name}`, slipPlace(slip, mine)].filter(Boolean).join(' · ')}
+                  <span className="block opacity-70">Lo encontrarás al llegar.</span>
+                </p>
+              </li>
+            ))}
+          </ul>
         )}
 
         {papers.length > 0 ? (
@@ -205,11 +261,94 @@ export function BookSlips({ view }: { view: BookView }) {
         <button className="btn btn-soft mt-4 w-full" onClick={() => setWriting({})}>
           <Paper size={20} /> Escribir una nota
         </button>
+        {serverKnows(me) && (
+          <button className="btn btn-soft mt-2 w-full" onClick={() => setLeaving(true)}>
+            <Plus size={20} /> Dejar algo
+          </button>
+        )}
       </section>
 
       <Sheet open={!!writing} onClose={() => setWriting(null)} title={writing?.editing ? 'Cambiar la nota' : 'Una nota entre páginas'}>
         {writing && <WriteSlip book={book} mine={mine} partner={partner} editing={writing.editing} onDone={() => setWriting(null)} />}
       </Sheet>
+      <Sheet open={leaving} onClose={() => setLeaving(false)} title="Dejar algo entre páginas">
+        {leaving && <LeaveThing book={book} mine={mine} partner={partner} onDone={() => setLeaving(false)} />}
+      </Sheet>
+      <Sheet open={!!looked && !looked.deleted_at} onClose={() => setLooking(null)} label="Lo que hay entre las páginas" night>
+        {looked?.thing && looking && (
+          looking.inside ? (
+            <PullOut
+              key={looked.id}
+              book={book}
+              slip={looked}
+              picture={db.photos[looked.id]?.data}
+              author={name}
+              place={slipPlace(looked, mine)}
+              onOut={() => openSlip(looked)}
+              onLove={(loved) => openSlip(looked, loved)}
+              onDone={() => setLooking(null)}
+            />
+          ) : (
+            <LookAt key={looked.id} slip={looked} picture={db.photos[looked.id]?.data} own={looked.user_id === me.id} name={name} alone={!partner} onDone={() => setLooking(null)} />
+          )
+        )}
+      </Sheet>
     </>
+  )
+}
+
+/** One thing, up close: who left it and when, and what can be done with it. */
+function LookAt({ slip, picture, own, name, alone, onDone }: { slip: Slip; picture?: string; own: boolean; name: string; alone: boolean; onDone: () => void }) {
+  const [sure, setSure] = useState(false)
+  const day = (iso: string) => fmtDay(isoDate(new Date(iso)))
+  return (
+    <div className="flex flex-col items-center gap-7 pt-2 text-center">
+      <Keepsake thing={slip.thing!} words={slip.body ?? ''} picture={picture} scale={1.2} />
+      <p className="quiet text-[16px]">
+        {own ? `Lo dejaste el ${day(slip.created_at)}` : `${name} lo dejó el ${day(slip.created_at)}`}
+        {own && !alone && (
+          <span className="block">
+            {slip.seen_at ? (
+              <>
+                {slip.loved && <Heart size={15} filled className="mr-1.5 inline -translate-y-px text-[#e0667c]" />}
+                {name} lo encontró el {day(slip.seen_at)}
+              </>
+            ) : (
+              `${name} aún no lo ha encontrado`
+            )}
+          </span>
+        )}
+      </p>
+      {!own ? (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-pressed={slip.loved}
+          aria-label={slip.loved ? 'Te ha llegado. Quitar' : 'Decirle que te ha llegado'}
+          style={{ color: slip.loved ? '#e0667c' : undefined }}
+          onClick={() => openSlip(slip, !slip.loved)}
+        >
+          <Heart size={24} filled={slip.loved} />
+        </button>
+      ) : sure ? (
+        <div className="flex items-center gap-3">
+          <span className="quiet">¿Seguro? No se puede recuperar.</span>
+          <button
+            type="button"
+            className="btn btn-text btn-danger"
+            onClick={() => {
+              removeSlip(slip)
+              onDone()
+            }}
+          >
+            Sí, quitarlo
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-text btn-danger" onClick={() => setSure(true)}>
+          Quitarlo del libro
+        </button>
+      )}
+    </div>
   )
 }

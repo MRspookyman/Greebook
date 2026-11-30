@@ -2,7 +2,7 @@ import { bookIndex, breathe } from './importCsv'
 import { refusal } from './limits'
 import { live } from './model'
 import { save } from './sync/store'
-import type { Book, Db, Reading, Row, Session, Slip, Table } from './types'
+import type { Book, Db, Photo, Reading, Row, Session, Slip, Table } from './types'
 
 /**
  * A whole copy of the room in one JSON file, and the way back from it. Restoring only writes what this
@@ -24,7 +24,7 @@ export interface Backup {
 /** Everything on this phone. A note of the partner's still folded goes without its words, as it is here. */
 export function makeBackup(db: Db, me: string, now = new Date()): Backup {
   const slips = Object.fromEntries(
-    Object.entries(db.slips).map(([id, slip]) => [id, slip.user_id !== me && slip.locked ? { ...slip, body: null } : slip]),
+    Object.entries(db.slips).map(([id, slip]) => [id, slip.user_id !== me && slip.locked ? { ...slip, body: null, thing: null } : slip]),
   )
   return { app: 'greenbook', format: BACKUP_FORMAT, exported_at: now.toISOString(), by: me, db: { ...db, slips } }
 }
@@ -59,7 +59,7 @@ export async function deliverFile(file: File): Promise<boolean> {
 
 export class BackupError extends Error {}
 
-const TABLES = ['profiles', 'books', 'readings', 'sessions', 'slips'] as const satisfies readonly Table[]
+const TABLES = ['profiles', 'books', 'readings', 'sessions', 'slips', 'photos'] as const satisfies readonly Table[]
 
 /** The fields every row of a table must have, as strings, for the row to be taken. */
 const NEEDS: Record<Table, string[]> = {
@@ -68,6 +68,7 @@ const NEEDS: Record<Table, string[]> = {
   readings: ['id', 'user_id', 'book_id', 'unit', 'status', 'created_at', 'updated_at'],
   sessions: ['id', 'user_id', 'reading_id', 'day', 'created_at', 'updated_at'],
   slips: ['id', 'user_id', 'book_id', 'kind', 'created_at', 'updated_at'],
+  photos: ['id', 'user_id', 'data', 'created_at', 'updated_at'],
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -122,7 +123,7 @@ export interface RestorePlan {
   rows: Array<{ table: Restorable; row: Row<Restorable> }>
 }
 
-const zero = (): Counts => ({ books: 0, readings: 0, sessions: 0, slips: 0 })
+const zero = (): Counts => ({ books: 0, readings: 0, sessions: 0, slips: 0, photos: 0 })
 /** Compared as instants: the server writes `+00:00` with microseconds, the phone writes `Z`. */
 const time = (iso: string) => Date.parse(iso) || 0
 
@@ -207,6 +208,7 @@ export function planRestore(local: Db, backup: Backup, me: string): RestorePlan 
     if (readingId) take('sessions', { ...session, reading_id: readingId })
   }
 
+  const slips = new Set<string>()
   for (const slip of live(copy.slips) as Slip[]) {
     plan.inCopy.slips++
     if (slip.user_id !== me) {
@@ -214,9 +216,15 @@ export function planRestore(local: Db, backup: Backup, me: string): RestorePlan 
       continue
     }
     const bookId = bookAfter(slip.book_id)
-    if (!bookId || !slip.body) continue
+    if (!bookId || slip.body == null) continue
     const { locked: _, ...rest } = slip
-    take('slips', { ...rest, book_id: bookId })
+    if (take('slips', { ...rest, book_id: bookId })) slips.add(slip.id)
+  }
+  // A picture only means something with its thing.
+  for (const photo of live(copy.photos) as Photo[]) {
+    plan.inCopy.photos++
+    if (photo.user_id === me && slips.has(photo.id)) take('photos', photo)
+    else if (photo.user_id !== me && !local.photos[photo.id]) plan.notMine++
   }
   return plan
 }
@@ -238,6 +246,7 @@ const WORDS: Record<Restorable, [string, string]> = {
   readings: ['marcapáginas', 'marcapáginas'],
   sessions: ['velada', 'veladas'],
   slips: ['nota', 'notas'],
+  photos: ['foto', 'fotos'],
 }
 
 /** «32 libros, 120 veladas y 1 nota»: a set of counts in words, leaving out what there is none of. */
@@ -249,4 +258,4 @@ export function countsText(counts: Counts): string {
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}`
 }
 
-export const total = (counts: Counts) => counts.books + counts.readings + counts.sessions + counts.slips
+export const total = (counts: Counts) => counts.books + counts.readings + counts.sessions + counts.slips + counts.photos

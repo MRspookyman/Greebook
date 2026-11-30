@@ -25,6 +25,7 @@ export function mergePull(db: Db, dirty: ReadonlySet<string>, pulled: Pulled): D
     readings: { ...db.readings },
     sessions: { ...db.sessions },
     slips: {},
+    photos: {},
   }
   for (const row of pulled.profiles) {
     if (!dirty.has(keyOf('profiles', row.id))) next.profiles[row.id] = row
@@ -42,6 +43,10 @@ export function mergePull(db: Db, dirty: ReadonlySet<string>, pulled: Pulled): D
   for (const row of Object.values(db.slips)) {
     if (dirty.has(keyOf('slips', row.id))) next.slips[row.id] = row
   }
+  // A picture stays for as long as its slip does.
+  for (const row of Object.values(db.photos)) {
+    if (next.slips[row.id] || dirty.has(keyOf('photos', row.id))) next.photos[row.id] = row
+  }
   return next
 }
 
@@ -57,7 +62,7 @@ export function advance(cursors: Cursors, pulled: Pulled): Cursors {
 }
 
 /** Upload order: a row never goes before the one it points to. */
-const ORDER: Table[] = ['books', 'readings', 'sessions', 'slips', 'profiles']
+const ORDER: Table[] = ['books', 'readings', 'sessions', 'slips', 'photos', 'profiles']
 
 export function uploadOrder(dirty: Iterable<string>): Array<{ table: Table; id: string }> {
   return [...dirty]
@@ -73,5 +78,6 @@ export function parentsOf(table: Table, row: Row): string[] {
   if (table === 'readings') return [keyOf('books', (row as Reading).book_id)]
   if (table === 'sessions') return [keyOf('readings', (row as Session).reading_id)]
   if (table === 'slips') return [keyOf('books', (row as Slip).book_id)]
+  if (table === 'photos') return [keyOf('slips', row.id)]
   return []
 }

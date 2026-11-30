@@ -129,11 +129,22 @@ export function create(): Remote {
             candle_lit_at: p.candle_lit_at,
             candle_reading_id: p.candle_reading_id,
             candle_paused_at: p.candle_paused_at ?? null,
+            // Until migration 0010 is there these columns don't exist, and naming one would lose the candle too.
+            ...('ember_left_at' in p
+              ? {
+                  ember_left_at: p.ember_left_at ?? null,
+                  ember_caught_at: p.ember_caught_at ?? null,
+                  city: p.city ?? null,
+                  anniversary: p.anniversary ?? null,
+                }
+              : {}),
           })
           .eq('id', p.id)
         if (error) throw failure(error, status)
         return
       }
+      // A picture goes with its slip: it has no life of its own to end.
+      if (table === 'photos') delete rest.deleted_at
       if (table === 'slips') {
         // Whether it was opened belongs to whoever received it.
         delete rest.seen_at
@@ -141,6 +152,12 @@ export function create(): Remote {
       }
       const { error, status } = await supabase.from(table).upsert(rest, { onConflict: 'id' })
       if (error) throw failure(error, status)
+    },
+
+    async photo(id) {
+      const { data, error, status } = await supabase.rpc('photo_for_me', { p_id: id })
+      if (error) throw failure(error, status)
+      return (data as string | null) ?? null
     },
 
     async openSlip(id, loved) {

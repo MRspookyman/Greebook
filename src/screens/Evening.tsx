@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
-import { burnedMinutes, finishReading, openSlip, pauseCandle, resumeCandle, saveEvening, snuffCandle } from '@/lib/actions'
+import { burnedMinutes, finishReading, leaveEmber, openSlip, pauseCandle, resumeCandle, saveEvening, snuffCandle } from '@/lib/actions'
+import { canLeaveEmber, emberCaught } from '@/lib/ember'
 import { fractionOf } from '@/lib/lock'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
@@ -12,13 +13,16 @@ import { useLivingWall } from '@/lib/ambience'
 import { glowOf } from '@/lib/candle'
 import { Candle } from '@/ui/Candle'
 import { CandleWall } from '@/ui/CandleWall'
+import { EmberDish } from '@/ui/EmberDish'
 import { Back, Pause, Paper } from '@/ui/icons'
 import { MinutesField } from '@/ui/Minutes'
 import { NumberDial } from '@/ui/NumberDial'
+import { PullOut } from '@/ui/PullOut'
 import { Sheet } from '@/ui/Sheet'
 import { SlipPaper } from '@/ui/SlipPaper'
 import { WriteSlip } from '@/ui/WriteSlip'
 import { PlaceField } from '@/ui/PlaceField'
+import { toast } from '@/ui/toast'
 import { useBack } from '@/ui/useBack'
 
 interface Farewell {
@@ -50,6 +54,10 @@ export function Evening() {
   const [farewell, setFarewell] = useState<Farewell | null>(null)
   /** The goodbye has been said and there are notes to hand over before leaving. */
   const [handing, setHanding] = useState(false)
+  /** The things already taken out of the book and put back in it. */
+  const [kept, setKept] = useState<string[]>([])
+  /** Whether to leave the other an ember, asked once the candle is out; then, that it is left. */
+  const [ember, setEmber] = useState<null | 'asking' | 'left'>(null)
   // The wall behind the candles needs to know where they stand, and which words to keep clear.
   const livingWall = useLivingWall()
   const mineRef = useRef<HTMLDivElement>(null)
@@ -77,8 +85,45 @@ export function Evening() {
 
   if (farewell && handing && partner) {
     const leaveNow = () => navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
-    const notes = (farewell.found ?? []).map((id) => db.slips[id]).filter((slip) => slip && !slip.deleted_at)
+    const found = (farewell.found ?? []).map((id) => db.slips[id]).filter((slip) => slip && !slip.deleted_at)
+    const notes = found.filter((slip) => slip.kind !== 'cosa')
+    const things = found.filter((slip) => slip.kind === 'cosa' && !kept.includes(slip.id))
     const mine = currentReading(db, me.id, farewell.bookId)
+    const foundIn = db.books[farewell.bookId]
+    // Things first, one at a time; then the notes, all together.
+    const thing = things[0]
+    if (thing && foundIn) {
+      const keepIt = () => {
+        setKept([...kept, thing.id])
+        if (things.length === 1 && !notes.length) leaveNow()
+      }
+      return (
+        <main className="night fixed inset-0 overflow-y-auto overscroll-contain px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 34px)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+          {thing.thing && !thing.locked ? (
+            <PullOut
+              key={thing.id}
+              book={foundIn}
+              slip={thing}
+              picture={db.photos[thing.id]?.data}
+              author={partner.name}
+              place={slipPlace(thing, mine)}
+              onOut={() => openSlip(thing)}
+              onLove={(loved) => openSlip(thing, loved)}
+              onDone={keepIt}
+            />
+          ) : (
+            // The server has not handed it over yet (no connection, most likely).
+            <div className="mx-auto flex max-w-md flex-col gap-5 pt-16 text-center">
+              <h1 className="display">{partner.name} había dejado algo</h1>
+              <p className="quiet text-[18px]" role="status">Está llegando. Si no hay conexión, lo tendrás en el libro.</p>
+              <button className="btn btn-primary" autoFocus onClick={keepIt}>
+                Seguir
+              </button>
+            </div>
+          )}
+        </main>
+      )
+    }
     return (
       <main role="alertdialog" aria-labelledby="found-title" className="night fixed inset-0 overflow-y-auto overscroll-contain px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 40px)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 28px)' }}>
         <div className="mx-auto flex max-w-xl flex-col gap-5">
@@ -120,10 +165,25 @@ export function Evening() {
   const leave = (result: Omit<Farewell, 'wax'>) => {
     setAsking(false)
     setFarewell({ ...result, wax: lastWax.current, goodbye: greeting(new Date()) === 'Buenas noches' ? 'Buenas noches' : 'Hasta luego' })
-    setTimeout(
-      () => (result.found?.length ? setHanding(true) : navigate(result.finished ? `/libro/${result.bookId}?cerrar=1` : '/', { replace: true })),
-      3000,
-    )
+    // Only after really reading tonight, and only if they haven't: a forgotten candle was another night's.
+    if (result.saved && !forgotten && canLeaveEmber(me, partner, sessions, Date.now())) setEmber('asking')
+    else setTimeout(() => goOn(result), 3000)
+  }
+  const goOn = (result: Pick<Farewell, 'found' | 'finished' | 'bookId'>) => {
+    if (result.found?.length) setHanding(true)
+    else navigate(result.finished ? `/libro/${result.bookId}?cerrar=1` : '/', { replace: true })
+  }
+  const giveEmber = (result: Farewell) => {
+    if (leaveEmber()) {
+      navigator.vibrate?.(14)
+      setEmber('left')
+      setTimeout(() => goOn(result), 3000)
+      return
+    }
+    // They lit theirs while the question was open.
+    toast(`${partner?.name ?? 'Tu pareja'} ya está leyendo`)
+    setEmber(null)
+    goOn(result)
   }
 
   const myWax = out ? out.wax : burnedWax
@@ -161,12 +221,13 @@ export function Evening() {
             <button
               ref={theirsRef}
               type="button"
-              className="-mr-2 mb-1 rounded-[14px] opacity-90"
+              className="relative -mr-2 mb-1 rounded-[14px] opacity-90"
               disabled={!(alight && theirsLit)}
               aria-label={theirsLit ? `La vela de ${partner.name}. Mandarle un guiño` : `La vela de ${partner.name}, apagada`}
               onClick={sendWink}
             >
               <Candle color={partner.color} lit={theirsLit} paused={theirsPaused} wax={theirWax} size={62} lean={1} tremble={wink.received} />
+              {ember === 'left' && <span className="ember-left fade"><EmberDish size={44} /></span>}
             </button>
           )}
           <div ref={mineRef}>
@@ -177,7 +238,7 @@ export function Evening() {
         <div ref={wordsRef}>
           {out ? (
             <div role="status">
-              <h1 className="display fade mt-5">{out.goodbye}</h1>
+              <h1 key={ember === 'left' ? 'left' : 'bye'} className="display fade mt-5">{ember === 'left' ? 'Le has dejado lumbre' : out.goodbye}</h1>
               <p className="quiet fade mt-3 text-[19px]">
                 {[
                   out.pages > 0 && (out.unit === 'porcentaje' ? `${out.pages} %` : out.pages === 1 ? 'una página' : `${out.pages} páginas`),
@@ -186,6 +247,13 @@ export function Evening() {
                   .filter(Boolean)
                   .join(' · ') || (out.saved ? 'Velada guardada' : 'Vela apagada')}
               </p>
+              {ember && partner && (
+                <p key={`said-${ember}`} className="fade mt-4 text-[18px] text-flame-ink">
+                  {ember === 'left'
+                    ? `Si ${partner.name} lee hoy, su vela prenderá con la tuya.`
+                    : `${partner.name} aún no ha leído hoy. ¿Le dejas tu lumbre?`}
+                </p>
+              )}
             </div>
           ) : (
             open && (
@@ -198,6 +266,9 @@ export function Evening() {
                 </p>
                 {forgotten && <p className="mt-4 text-[17px] text-flame-ink">¿Te dejaste la vela encendida? Apágala y apunta lo que leíste de verdad.</p>}
                 {!forgotten && paused && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
+                {!forgotten && !paused && partner && !theirsLit && emberCaught(me, partner, now) && (
+                  <p className="mt-4 text-[17px] text-flame-ink">Tu vela ha prendido con la lumbre de {partner.name}.</p>
+                )}
                 {!forgotten && !paused && partner && theirsLit && (
                   <p className="mt-4 text-[17px] text-flame-ink">{partner.name} también está leyendo. Toca su vela para un guiño.</p>
                 )}
@@ -232,6 +303,23 @@ export function Evening() {
           <Paper size={18} /> Dejar una nota entre estas páginas
         </button>
       </footer>
+
+      {out && ember === 'asking' && (
+        <div className="fade absolute inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-1 px-6" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 22px)' }}>
+          <button className="btn btn-primary" onClick={() => giveEmber(out)}>
+            Dejarle la lumbre
+          </button>
+          <button
+            className="btn btn-text self-center"
+            onClick={() => {
+              setEmber(null)
+              goOn(out)
+            }}
+          >
+            Esta noche no
+          </button>
+        </div>
+      )}
 
       <Sheet open={writing && !out} onClose={() => setWriting(false)} title="Una nota entre páginas" night>
         {writing && open && <WriteSlip book={open.book} mine={open.reading} partner={partner} onDone={() => setWriting(false)} />}

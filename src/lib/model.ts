@@ -2,6 +2,9 @@ import type { Book, Db, Profile, Reading, Session, Slip } from './types'
 import { fractionOf } from './lock'
 import { nightOf } from './time'
 
+/** Whether the server already has what migration 0010 adds. Until then nothing of it is offered or sent. */
+export const serverKnows = (me: Profile | null | undefined): me is Profile => !!me && 'ember_left_at' in me
+
 /**
  * A candle takes an hour and a half to burn down to its stub. It does not go out there: it stays lit, as small
  * as it gets, for as long as the reading lasts, until whoever lit it blows it out.
