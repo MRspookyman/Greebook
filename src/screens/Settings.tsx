@@ -2,23 +2,24 @@ import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router'
 import { exportSheets } from '@/lib/export'
 import { xlsx } from '@/lib/xlsx'
-import { useBack } from '@/ui/useBack'
 import { updateMe } from '@/lib/actions'
 import { setLivingWall, useLivingWall } from '@/lib/ambience'
 import { disablePush, enablePush, pushState, type PushState } from '@/lib/push'
-import { getDb, useSyncStatus } from '@/lib/sync/store'
+import { discardRefused, getDb, retryRefused, useDb, useSyncStatus, type Refusal } from '@/lib/sync/store'
+import type { Db } from '@/lib/types'
 import { usePeople, useSession } from '@/session'
 import { Candle } from '@/ui/Candle'
 import { ColorPicker } from '@/ui/ColorPicker'
 import { Pairing } from '@/ui/Pairing'
-import { Back } from '@/ui/icons'
+import { NAME_MAX } from '@/lib/limits'
+import { deliverFile } from '@/lib/backup'
+import { DataTools } from '@/ui/DataTools'
 
 /** The little there is to adjust: who you are here. */
 export function Settings() {
   const { me, partner } = usePeople()
   const { remote, signOut } = useSession()
   const status = useSyncStatus()
-  const back = useBack()
   const [name, setName] = useState(me.name)
   const [leaving, setLeaving] = useState(false)
   const livingWall = useLivingWall()
@@ -48,24 +49,19 @@ export function Settings() {
   }
   const exportAll = () => {
     const bytes = xlsx(exportSheets(getDb(), me.id))
-    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = `greenbook-${new Date().toISOString().slice(0, 10)}.xlsx`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    const file = new File([bytes.buffer as ArrayBuffer], `greenbook-${new Date().toISOString().slice(0, 10)}.xlsx`, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    void deliverFile(file)
   }
 
   return (
-    <main className="fade mx-auto min-h-dvh max-w-xl px-5 pb-28" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 10px)' }}>
-      <button className="icon-btn -ml-2" aria-label="Volver" onClick={back}>
-        <Back />
-      </button>
-      <div className="mt-2 flex items-end gap-3">
+    <main className="fade mx-auto min-h-dvh max-w-xl px-5 pb-28" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 14px)' }}>
+      <div className="mt-4 flex items-end gap-3">
         <div className="-ml-2">
           <Candle color={me.color} lit size={60} />
         </div>
-        <h1 className="display pb-3">Tu vela</h1>
+        <h1 className="display pb-3">Tú</h1>
       </div>
 
       <section className="mt-6 flex flex-col gap-6">
@@ -77,7 +73,7 @@ export function Settings() {
             id="name"
             className="field"
             value={name}
-            maxLength={40}
+            maxLength={NAME_MAX}
             onChange={(event) => setName(event.currentTarget.value)}
             onBlur={() => {
               const trimmed = name.trim()
@@ -153,18 +149,14 @@ export function Settings() {
         </button>
       </section>
 
+      <DataTools />
+
       <section className="mt-10 border-t border-rule pt-6">
-        <p className="quiet text-[16px]">
-          {remote.ensayo
-            ? 'Modo ensayo: todo se guarda solo en este navegador.'
-            : status.pending
-              ? `${status.pending === 1 ? 'Un cambio espera' : `${status.pending} cambios esperan`} a que haya conexión.`
-              : 'Todo está guardado.'}
-        </p>
+        {remote.ensayo ? <p className="quiet text-[16px]">Modo ensayo: todo se guarda solo en este navegador.</p> : <SyncState />}
         {leaving ? (
           <div className="mt-4 flex flex-col gap-3">
             <p>
-              {status.pending
+              {status.pending || status.refused.length
                 ? 'Si sales ahora se pierden los cambios que aún no se han subido.'
                 : 'Al salir, este móvil olvida lo vuestro. Volverá al entrar.'}
             </p>
@@ -194,5 +186,74 @@ export function Settings() {
         <p className="quiet mt-8 text-[15px]">Greenbook · {__APP_VERSION__}</p>
       </section>
     </main>
+  )
+}
+
+/** What a refused change was, in words. The row is still here: it is kept until you decide. */
+function refusedText(db: Db, { table, id }: Refusal): string {
+  const titleOf = (bookId: string | undefined) => db.books[bookId ?? '']?.title ?? 'un libro'
+  if (table === 'books') return `El libro «${titleOf(id)}»`
+  if (table === 'readings') return `Tu marcapáginas de «${titleOf(db.readings[id]?.book_id)}»`
+  if (table === 'sessions') return `Una velada de «${titleOf(db.readings[db.sessions[id]?.reading_id ?? '']?.book_id)}»`
+  if (table === 'slips') return `Una nota en «${titleOf(db.slips[id]?.book_id)}»`
+  return 'Tu nombre, tu color o tu vela'
+}
+
+/** Whether everything has reached the server, and what to do with what the server would not take. */
+function SyncState() {
+  const status = useSyncStatus()
+  const db = useDb()
+  const waiting = status.pending === 1 ? 'Un cambio espera' : `${status.pending} cambios esperan`
+  return (
+    <>
+      <p className="quiet text-[16px]" role="status">
+        {status.offline
+          ? status.pending
+            ? `Sin conexión. ${waiting} en este móvil; subirán solos cuando vuelva.`
+            : 'Sin conexión. Todo sigue funcionando.'
+          : status.failing
+            ? `El servidor no responde ahora mismo; lo reintentamos solos, sin que hagas nada.${status.pending ? ` ${waiting} en este móvil.` : ''}`
+            : status.pending
+              ? 'Guardando…'
+              : status.refused.length
+                ? 'Lo demás está guardado.'
+                : 'Todo está guardado.'}
+      </p>
+      {status.refused.length > 0 && (
+        <div className="mt-4">
+          <p className="text-[16px]">
+            {status.refused.length === 1 ? 'Hay un cambio que no se ha podido guardar.' : 'Hay cambios que no se han podido guardar.'} Siguen en este móvil hasta que decidas: puedes probar otra vez o descartarlos y quedarte con lo que ya estaba guardado.
+          </p>
+          <ul className="mt-3 flex flex-col gap-4">
+            {status.refused.map((refusal) => (
+              <li key={refusal.key} className="flex flex-col gap-2">
+                <span>
+                  {refusedText(db, refusal)}
+                  {refusal.waiting > 0 && (
+                    <span className="quiet block text-[15px]">
+                      {refusal.waiting === 1 ? 'Y otro cambio que va con él.' : `Y ${refusal.waiting} cambios más que van con él.`}
+                    </span>
+                  )}
+                </span>
+                {refusal.reason && (
+                  <details className="quiet text-[15px]">
+                    <summary>Qué ha dicho el servidor</summary>
+                    <p className="mt-1 break-words">{refusal.reason}</p>
+                  </details>
+                )}
+                <div className="flex gap-3">
+                  <button className="btn btn-soft" onClick={() => retryRefused(refusal.key)}>
+                    Reintentar
+                  </button>
+                  <button className="btn-text btn" onClick={() => discardRefused(refusal.key)}>
+                    Descartar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   )
 }

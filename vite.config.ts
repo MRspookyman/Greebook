@@ -38,8 +38,9 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon-180x180.png', 'favicon.ico'],
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-        // Only the alphabets Spanish needs are kept for offline use.
-        globIgnores: ['**/*vietnamese*'],
+        // Only the alphabets Spanish needs are kept for offline use. The barcode fallback (ZXing) stays out too:
+        // its ~1 MB of wasm is never precached, and scanning leads to an online search anyway.
+        globIgnores: ['**/*vietnamese*', '**/zxing-*.js'],
       },
       manifest: {
         name: 'Greenbook',
@@ -51,8 +52,9 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#0e1b15',
-        theme_color: '#0e1b15',
+        // The cream of the room by day (`--bg` in theme.css): the splash opens on the same paper the app does.
+        background_color: '#f5f1e7',
+        theme_color: '#f5f1e7',
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

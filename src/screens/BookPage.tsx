@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   editBook, markNext, editSession, finishReading, leaveSlip, lightCandle, openBook, placeBookmark, rateReading, removeBook,
-  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreSession, saveEvening,
+  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, saveEvening,
 } from '@/lib/actions'
 import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally } from '@/lib/model'
+import { PAGES_MAX } from '@/lib/limits'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { fmtDay, fmtMinutes, nightOf } from '@/lib/time'
 import type { Book, Reading, Session, Unit } from '@/lib/types'
@@ -27,7 +28,8 @@ import { AlreadyStartedFields } from '@/ui/AlreadyStarted'
 import { DayField } from '@/ui/DayField'
 import { BookReviews, BookSlips } from './BookSlips'
 
-type Open = null | 'log' | 'finish' | 'more' | 'place' | 'edit' | 'size' | 'remove' | 'status' | 'start'
+/** «finish»: closing a book already finished; «finishing»: about to, nothing is saved until «Guardar». */
+type Open = null | 'log' | 'finish' | 'finishing' | 'more' | 'place' | 'edit' | 'size' | 'remove' | 'status' | 'start'
 
 /** A book pulled off the shelf: where each of you is in it, and everything it has gathered. */
 export function BookPage() {
@@ -48,12 +50,18 @@ export function BookPage() {
   }, [hash])
 
   const view = useMemo(() => bookViews(db, me.id).find((v) => v.book.id === bookId), [db, me.id, bookId])
-  const sessions = useMemo(
-    () => live(db.sessions).filter((s) => s.reading_id === view?.mine?.id || s.reading_id === view?.theirs?.id),
-    [db.sessions, view?.mine?.id, view?.theirs?.id],
-  )
+  // The evenings of every reading of the book, also those before a reread.
+  const sessions = useMemo(() => {
+    const readings = new Set([view?.mine, view?.theirs, ...(view?.myPast ?? []), ...(view?.theirPast ?? [])].map((r) => r?.id))
+    return live(db.sessions).filter((s) => readings.has(s.reading_id))
+  }, [db.sessions, view])
   if (!view) return <Navigate to="/" replace />
   const { book, mine, theirs } = view
+  /** The times one of you finished it before reading it again, oldest first. */
+  const earlier = [...(view.myPast ?? []), ...(view.theirPast ?? [])]
+    .filter((r) => r.status === 'terminado' && r.finished_on)
+    .sort((a, b) => a.finished_on!.localeCompare(b.finished_on!))
+  const times = (who?: Reading) => earlier.filter((r) => r.user_id === who?.user_id).length
   const close = () => {
     setOpen(null)
     if (params.has('cerrar') || params.has('unirme')) setParams({}, { replace: true })
@@ -100,11 +108,26 @@ export function BookPage() {
       {/* Where each of you is */}
       <section className="mt-7" aria-label="Marcapáginas">
         <div className="flex flex-col gap-3">
-          {mine && <PersonRow who="me" name="Tú" text={whereText(mine, true)} at={present(mine) && progressOf(mine)} />}
+          {mine && <PersonRow who="me" name="Tú" text={whereText(mine, true, times(mine))} at={present(mine) && progressOf(mine)} />}
           {theirs && partner && (
-            <PersonRow who="you" name={partner.name} text={whereText(theirs, false)} at={present(theirs) && progressOf(theirs)} />
+            <PersonRow who="you" name={partner.name} text={whereText(theirs, false, times(theirs))} at={present(theirs) && progressOf(theirs)} />
           )}
         </div>
+        {earlier.length > 0 && (
+          <ul className="mt-4 flex flex-col gap-1" aria-label="Las veces que ya lo leísteis">
+            {earlier.map((r) => (
+              <li key={r.id} className="quiet text-[15px]">
+                {r.user_id === me.id ? 'Lo terminaste' : `${partner?.name ?? 'Tu pareja'} lo terminó`} el {fmtDay(r.finished_on!)}
+                {r.rating ? (
+                  <>
+                    {' · '}
+                    <span role="img" aria-label={r.rating === 1 ? 'una estrella' : `${r.rating} estrellas`}>{'★'.repeat(r.rating)}</span>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       {/* What you can do with it now */}
@@ -117,7 +140,7 @@ export function BookPage() {
             <button className="btn btn-soft" onClick={() => setOpen('log')}>
               Apuntar por dónde voy
             </button>
-            <button className="btn btn-text self-center" onClick={() => { finishReading(mine, mine.rating); setOpen('finish') }}>
+            <button className="btn btn-text self-center" onClick={() => setOpen('finishing')}>
               Lo he terminado
             </button>
           </>
@@ -130,6 +153,17 @@ export function BookPage() {
         {mine?.status === 'dejado' && (
           <button className="btn btn-primary" onClick={() => openBook(mine)}>
             Retomarlo
+          </button>
+        )}
+        {mine?.status === 'terminado' && (
+          <button
+            className="btn btn-soft"
+            onClick={() => {
+              openBook(mine)
+              toast('Está en la mesita, desde el principio', { label: 'Deshacer', run: () => restoreReading(mine) })
+            }}
+          >
+            Volver a leerlo
           </button>
         )}
         {!mine && (
@@ -166,7 +200,7 @@ export function BookPage() {
                   session={session}
                   own={own}
                   name={own ? 'Tú' : (partner?.name ?? '')}
-                  unit={(own ? mine : theirs)?.unit ?? 'paginas'}
+                  unit={db.readings[session.reading_id]?.unit ?? 'paginas'}
                   onFix={() => setFixing(session)}
                 />
               )
@@ -181,7 +215,7 @@ export function BookPage() {
       )}
 
       <Sheet open={!!fixing} onClose={() => setFixing(null)} title="Corregir la velada">
-        {fixing && mine && <FixEvening session={fixing} reading={mine} onDone={() => setFixing(null)} />}
+        {fixing && mine && <FixEvening session={fixing} reading={db.readings[fixing.reading_id] ?? mine} onDone={() => setFixing(null)} />}
       </Sheet>
 
       <Sheet open={open === 'start'} onClose={close} title={book.title}>
@@ -206,12 +240,13 @@ export function BookPage() {
         )}
       </Sheet>
 
-      <Sheet open={open === 'finish'} onClose={close} title="Cerrar el libro">
-        {open === 'finish' && mine && (
+      <Sheet open={open === 'finish' || open === 'finishing'} onClose={close} title="Cerrar el libro">
+        {(open === 'finish' || open === 'finishing') && mine && (
           <Finish
             reading={mine}
             book={book}
             partner={partner?.name ?? null}
+            pending={open === 'finishing'}
             onDone={() => {
               close()
               toast('Ya está en la estantería')
@@ -267,21 +302,25 @@ export function BookPage() {
               Solo mi marcapáginas
             </button>
           )}
-          <button
-            className="btn btn-line btn-danger"
-            onClick={() => {
-              const removed = removeBook(book)
-              toast('Libro quitado', { label: 'Deshacer', run: () => restoreBook(removed) })
-              navigate('/', { replace: true })
-            }}
-          >
-            El libro entero de la estantería
-          </button>
-          <p className="quiet text-[15px]">
-            {theirs && partner
-              ? `Quitar el libro entero también lo quita para ${partner.name}.`
-              : 'Tus veladas con este libro dejarán de verse.'}
-          </p>
+          {theirs && partner ? (
+            <p className="quiet text-[15px]">
+              {`${partner.name} también tiene su marcapáginas en este libro, así que se queda en la estantería con todo lo suyo.${mine ? ' Puedes quitar solo el tuyo.' : ''}`}
+            </p>
+          ) : (
+            <>
+              <button
+                className="btn btn-line btn-danger"
+                onClick={() => {
+                  const removed = removeBook(book)
+                  toast('Libro quitado', { label: 'Deshacer', run: () => restoreBook(removed) })
+                  navigate('/', { replace: true })
+                }}
+              >
+                El libro entero de la estantería
+              </button>
+              <p className="quiet text-[15px]">Tus veladas con este libro dejarán de verse.</p>
+            </>
+          )}
         </div>
       </Sheet>
 
@@ -299,14 +338,17 @@ export function BookPage() {
 /** A bookmark only shows on the line once the book has been opened. */
 const present = (reading?: Reading) => (reading && reading.status !== 'pendiente' ? reading : undefined)
 
-/** «vas por la página 142 de 600», «lo terminó el 3 de mayo». */
-function whereText(reading: Reading, second: boolean): string {
+const ORDINALS = ['primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta']
+
+/** «vas por la página 142 de 600», «lo terminó el 3 de mayo»; read before, «… · tu segunda vez». */
+function whereText(reading: Reading, second: boolean, before = 0): string {
   if (reading.status === 'terminado') {
-    return `${second ? 'lo terminaste' : 'lo terminó'}${reading.finished_on ? ` el ${fmtDay(reading.finished_on)}` : ''}`
+    return `${second ? 'lo terminaste' : 'lo terminó'}${before ? ' otra vez' : ''}${reading.finished_on ? ` el ${fmtDay(reading.finished_on)}` : ''}`
   }
   if (reading.status === 'pendiente') return `${second ? 'lo tienes' : 'lo tiene'} por leer`
   if (reading.status === 'dejado') return `${second ? 'lo dejaste' : 'lo dejó'} en la ${fmtPosition(reading)}`
-  return `${second ? 'vas' : 'va'} por la ${fmtProgress(reading)}`
+  const again = before ? ` · ${second ? 'tu' : 'su'} ${ORDINALS[before] ?? 'enésima'} vez` : ''
+  return `${second ? 'vas' : 'va'} por la ${fmtProgress(reading)}${again}`
 }
 
 interface EveningProps {
@@ -448,13 +490,18 @@ function Log({ reading, onDone }: { reading: Reading; onDone: (finished: boolean
   )
 }
 
-/** Finishing is already saved; the sheet asks for two optional things: a rating and a closing note. */
-function Finish({ reading, book, partner, onDone }: { reading: Reading; book: Book; partner: string | null; onDone: () => void }) {
+/**
+ * The last page: a rating and a closing note, both optional. Coming from «Lo he terminado» (`pending`) nothing
+ * is saved yet: the book goes to the shelf, and the other hears of it, only on «Guardar».
+ */
+function Finish({ reading, book, partner, pending, onDone }: { reading: Reading; book: Book; partner: string | null; pending: boolean; onDone: () => void }) {
   const [rating, setRating] = useState<number | null>(reading.rating)
   const [note, setNote] = useState('')
   return (
     <div className="flex flex-col gap-6">
-      <p className="quiet">La última página. El libro ya está en la estantería con tu cinta.</p>
+      <p className="quiet">
+        {pending ? 'La última página. Al guardar, el libro irá a la estantería con tu cinta.' : 'La última página. El libro ya está en la estantería con tu cinta.'}
+      </p>
       <div>
         <p className="label">¿Cuánto te ha gustado? <span className="text-[15px]">(si quieres)</span></p>
         <Stars value={rating} onChange={setRating} />
@@ -478,7 +525,8 @@ function Finish({ reading, book, partner, onDone }: { reading: Reading; book: Bo
       <button
         className="btn btn-primary"
         onClick={() => {
-          rateReading(reading, rating)
+          if (pending) finishReading(reading, rating)
+          else rateReading(reading, rating)
           if (note.trim()) leaveSlip({ book, kind: 'nota', page: null, body: note })
           onDone()
         }}
@@ -494,12 +542,14 @@ function Edit({ book, reading, onDone }: { book: Book; reading?: Reading; onDone
   const [author, setAuthor] = useState(book.author)
   const [pages, setPages] = useState(book.pages ? String(book.pages) : '')
   const [cover, setCover] = useState(book.cover_url)
+  const count = Number(pages)
+  const tooMany = count > PAGES_MAX
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!title.trim()) return
-    editBook(book, { title: title.trim(), author: author.trim(), pages: Number(pages) > 0 ? Number(pages) : null, cover_url: cover })
-    if (reading?.unit === 'paginas' && Number(pages) > 0 && Number(pages) !== reading.total) {
-      resizeReading(reading, 'paginas', Number(pages))
+    if (!title.trim() || tooMany) return
+    editBook(book, { title: title.trim(), author: author.trim(), pages: count > 0 ? count : null, cover_url: cover })
+    if (reading?.unit === 'paginas' && count > 0 && count !== reading.total) {
+      resizeReading(reading, 'paginas', count)
     }
     onDone()
   }
@@ -516,10 +566,19 @@ function Edit({ book, reading, onDone }: { book: Book; reading?: Reading; onDone
       </div>
       <div>
         <label className="label" htmlFor="edit-pages">Páginas</label>
-        <input id="edit-pages" className="field" inputMode="numeric" value={pages} onChange={(e) => setPages(e.currentTarget.value.replace(/\D/g, '').slice(0, 5))} />
+        <input
+          id="edit-pages"
+          className="field"
+          inputMode="numeric"
+          aria-invalid={tooMany}
+          aria-describedby={tooMany ? 'edit-pages-limit' : undefined}
+          value={pages}
+          onChange={(e) => setPages(e.currentTarget.value.replace(/\D/g, '').slice(0, 5))}
+        />
+        {tooMany && <p id="edit-pages-limit" className="mt-2 text-[15px] text-danger">Como mucho {PAGES_MAX.toLocaleString('es')} páginas.</p>}
         {reading?.unit === 'paginas' && <p className="quiet mt-2 text-[15px]">También ajusta tu edición. Tu marcapáginas conserva el mismo punto del libro.</p>}
       </div>
-      <button className="btn btn-primary mt-2" disabled={!title.trim()}>Guardar</button>
+      <button className="btn btn-primary mt-2" disabled={!title.trim() || tooMany}>Guardar</button>
     </form>
   )
 }
@@ -528,7 +587,8 @@ function Size({ reading, onDone }: { reading: Reading; onDone: () => void }) {
   const [unit, setUnit] = useState<Unit>(reading.unit)
   const [total, setTotal] = useState(reading.unit === 'paginas' ? String(reading.total) : '')
   const count = Number(total)
-  const valid = unit === 'porcentaje' || (Number.isInteger(count) && count > 0 && count <= 20000)
+  const valid = unit === 'porcentaje' || (Number.isInteger(count) && count > 0 && count <= PAGES_MAX)
+  const tooMany = unit === 'paginas' && count > PAGES_MAX
   return (
     <div className="flex flex-col gap-5">
       <div className="flex gap-2">
@@ -538,7 +598,16 @@ function Size({ reading, onDone }: { reading: Reading; onDone: () => void }) {
       {unit === 'paginas' && (
         <div>
           <label className="label" htmlFor="size-total">Páginas de tu edición</label>
-          <input id="size-total" className="field" inputMode="numeric" value={total} onChange={(e) => setTotal(e.currentTarget.value.replace(/\D/g, '').slice(0, 5))} />
+          <input
+            id="size-total"
+            className="field"
+            inputMode="numeric"
+            aria-invalid={tooMany}
+            aria-describedby={tooMany ? 'size-total-limit' : undefined}
+            value={total}
+            onChange={(e) => setTotal(e.currentTarget.value.replace(/\D/g, '').slice(0, 5))}
+          />
+          {tooMany && <p id="size-total-limit" className="mt-2 text-[15px] text-danger">Como mucho {PAGES_MAX.toLocaleString('es')} páginas.</p>}
         </div>
       )}
       <p className="quiet text-[15px]">Tu marcapáginas se queda en el mismo punto del libro.</p>

@@ -1,5 +1,6 @@
 import type { Book, Db, Profile, Reading, Session, Slip } from './types'
 import { fractionOf } from './lock'
+import { nightOf } from './time'
 
 /**
  * A candle takes an hour and a half to burn down to its stub. It does not go out there: it stays lit, as small
@@ -40,9 +41,23 @@ export function burnedMs(person: Candle | null | undefined, now: number): number
   return Math.max(0, end - new Date(person.candle_lit_at).getTime())
 }
 
+/** Longer than any evening: a flame burning this long (pauses aside) was most likely left lit. */
+export const FORGOTTEN_MS = 4 * 60 * 60 * 1000
+
+/**
+ * The candle was most likely left lit and forgotten: it has burned for more than four hours, or it is still
+ * burning on a later night than the one it was lit on. Nobody knows how long was really read then: it is asked.
+ */
+export function candleForgotten(person: Candle | null | undefined, now: number): boolean {
+  if (!isLit(person, now)) return false
+  if (burnedMs(person, now) > FORGOTTEN_MS) return true
+  return !person!.candle_paused_at && nightOf(new Date(person!.candle_lit_at!)) !== nightOf(new Date(now))
+}
+
 /**
  * How long someone has read tonight, in minutes: the evenings already saved (as they were written down), plus
- * the one whose candle is burning now. The night turns at 4 a.m., like everything else.
+ * the one whose candle is burning now, if it belongs to tonight. A forgotten candle adds nothing: how much of
+ * it was reading is only known when it is blown out. The night turns at 4 a.m., like everything else.
  */
 export function minutesTonight(
   sessions: Session[],
@@ -53,7 +68,10 @@ export function minutesTonight(
   if (!person) return 0
   let minutes = 0
   for (const session of sessions) if (session.user_id === person.id && session.day === tonight && !session.deleted_at) minutes += session.minutes ?? 0
-  if (isLit(person, now)) minutes += Math.floor(burnedMs(person, now) / 60_000)
+  const candle = person.candle_lit_at
+  if (candle && isLit(person, now) && !candleForgotten(person, now) && nightOf(new Date(candle)) === tonight) {
+    minutes += Math.floor(burnedMs(person, now) / 60_000)
+  }
   return minutes
 }
 
@@ -65,27 +83,66 @@ export function waxAfter(minutes: number): number {
   return Math.min(1, Math.max(0, 1 - (minutes * 60_000) / MELT_MS))
 }
 
-/** A book as the two of you see it: one object, up to two bookmarks. */
+/**
+ * A book as the two of you see it: one object, up to two bookmarks. Each of you can have read it more than
+ * once: the bookmark is the newest reading, and the earlier ones (finished before a reread) stay as history.
+ */
 export interface BookView {
   book: Book
   mine?: Reading
   theirs?: Reading
+  /** My earlier readings of this book, oldest first. */
+  myPast?: Reading[]
+  /** Their earlier readings of this book, oldest first. */
+  theirPast?: Reading[]
 }
 
-function latest(a: Reading | undefined, b: Reading): Reading {
-  return !a || b.updated_at > a.updated_at ? b : a
-}
+/** Oldest reading first: a reread starts after the reading it repeats. */
+const byStart = (a: Reading, b: Reading) =>
+  (a.created_at ?? '').localeCompare(b.created_at ?? '') || (a.updated_at ?? '').localeCompare(b.updated_at ?? '') || a.id.localeCompare(b.id)
 
 export function bookViews(db: Db, me: string): BookView[] {
   const views = new Map<string, BookView>()
   for (const book of live(db.books)) views.set(book.id, { book })
+  const held = new Map<BookView, { mine: Reading[]; theirs: Reading[] }>()
   for (const reading of live(db.readings)) {
     const view = views.get(reading.book_id)
     if (!view) continue
-    if (reading.user_id === me) view.mine = latest(view.mine, reading)
-    else view.theirs = latest(view.theirs, reading)
+    const lists = held.get(view) ?? { mine: [], theirs: [] }
+    held.set(view, lists)
+    ;(reading.user_id === me ? lists.mine : lists.theirs).push(reading)
+  }
+  for (const [view, { mine, theirs }] of held) {
+    mine.sort(byStart)
+    theirs.sort(byStart)
+    view.mine = mine.pop()
+    view.theirs = theirs.pop()
+    if (mine.length) view.myPast = mine
+    if (theirs.length) view.theirPast = theirs
   }
   return [...views.values()]
+}
+
+/** The newest live reading of a person in a book: their bookmark in it. */
+export function currentReading(db: Db, user: string, bookId: string): Reading | undefined {
+  return live(db.readings)
+    .filter((r) => r.user_id === user && r.book_id === bookId)
+    .sort(byStart)
+    .pop()
+}
+
+const finished = (r?: Reading): r is Reading => r?.status === 'terminado' && !!r.finished_on
+
+/** Every time one of you finished this book (or only me, or only them), oldest first. */
+export function finishedReadings(view: BookView, who: 'both' | 'mine' | 'theirs' = 'both'): Reading[] {
+  const mine = who === 'theirs' ? [] : [...(view.myPast ?? []), view.mine]
+  const theirs = who === 'mine' ? [] : [...(view.theirPast ?? []), view.theirs]
+  return [...mine, ...theirs].filter(finished).sort((a, b) => a.finished_on!.localeCompare(b.finished_on!))
+}
+
+/** The last reading of mine (or theirs) that was finished: its stars are the ones the book shows. */
+export function lastFinished(view: BookView, who: 'mine' | 'theirs'): Reading | undefined {
+  return finishedReadings(view, who).pop()
 }
 
 /** When each reading was last read, to order the nightstand. */
@@ -130,10 +187,14 @@ export function standGroups(stand: BookView[]): Stand {
 /** Whose books the shelf shows: everything, what both have, what I have, what the other has. */
 export type Whose = 'todos' | 'dos' | 'yo' | 'tu'
 
-/** Whether a book counts for that filter, looking only at bookmarks in the given status. */
+/**
+ * Whether a book counts for that filter, looking only at bookmarks in the given status. A book read before
+ * counts as finished even while it is being read again.
+ */
 export function heldBy(view: BookView, whose: Whose, status: Reading['status']): boolean {
-  const mine = view.mine?.status === status
-  const theirs = view.theirs?.status === status
+  const done = status === 'terminado'
+  const mine = done ? finishedReadings(view, 'mine').length > 0 : view.mine?.status === status
+  const theirs = done ? finishedReadings(view, 'theirs').length > 0 : view.theirs?.status === status
   if (whose === 'dos') return mine && theirs
   if (whose === 'yo') return mine
   if (whose === 'tu') return theirs
@@ -154,13 +215,15 @@ export function pile(views: BookView[]): BookView[] {
       rank(b) - rank(a) || a.book.created_at.localeCompare(b.book.created_at))
 }
 
-/** The day a book joined the shelf: the first time one of you finished it. */
-export function shelvedOn(view: BookView): string | null {
-  const days = [view.mine, view.theirs]
-    .filter((r): r is Reading => r?.status === 'terminado' && !!r.finished_on)
-    .map((r) => r.finished_on!)
-    .sort()
-  return days[0] ?? null
+/**
+ * The days a book went onto the shelf: the first time one of you finished it, and again each time one of you
+ * finished reading it once more. Oldest first.
+ */
+export function shelvedDays(view: BookView): string[] {
+  const mine = finishedReadings(view, 'mine').map((r) => r.finished_on!)
+  const theirs = finishedReadings(view, 'theirs').map((r) => r.finished_on!)
+  const first = [mine[0], theirs[0]].filter(Boolean).sort()[0]
+  return first ? [first, ...mine.slice(1), ...theirs.slice(1)].sort() : []
 }
 
 export interface YearShelf {
@@ -168,20 +231,26 @@ export interface YearShelf {
   books: BookView[]
 }
 
-/** Finished books by the year they joined the shelf, newest year first; each year fills left to right. */
+/**
+ * Finished books by the year they joined the shelf, newest year first; each year fills left to right. A book
+ * read again in a later year stands in that year too.
+ */
 export function shelves(views: BookView[]): YearShelf[] {
-  const byYear = new Map<number, BookView[]>()
+  const byYear = new Map<number, Array<{ view: BookView; day: string }>>()
   for (const view of views) {
-    const day = shelvedOn(view)
-    if (!day) continue
-    const year = Number(day.slice(0, 4))
-    byYear.set(year, [...(byYear.get(year) ?? []), view])
+    const years = new Set<number>()
+    for (const day of shelvedDays(view)) {
+      const year = Number(day.slice(0, 4))
+      if (years.has(year)) continue
+      years.add(year)
+      byYear.set(year, [...(byYear.get(year) ?? []), { view, day }])
+    }
   }
   return [...byYear.entries()]
     .sort(([a], [b]) => b - a)
     .map(([year, books]) => ({
       year,
-      books: books.sort((a, b) => shelvedOn(a)!.localeCompare(shelvedOn(b)!)),
+      books: books.sort((a, b) => a.day.localeCompare(b.day)).map(({ view }) => view),
     }))
 }
 
@@ -243,11 +312,16 @@ export function unopened(slips: Slip[], me: string): Slip[] {
 /** How the finished shelf is ordered: by the year they were read (the default), or all together by something. */
 export type ShelfOrder = 'fecha' | 'titulo' | 'autor' | 'puntuacion'
 
-/** The stars a book shows for that filter: theirs when looking at their books, otherwise mine, or theirs if I gave none. */
+/**
+ * The stars a book shows for that filter: theirs when looking at their books, otherwise mine, or theirs if I
+ * gave none. Read more than once, the stars of the last time it was finished.
+ */
 export function ratingOf(view: BookView, whose: Whose = 'todos'): number | null {
-  if (whose === 'tu') return view.theirs?.rating ?? null
-  if (whose === 'yo') return view.mine?.rating ?? null
-  return view.mine?.rating ?? view.theirs?.rating ?? null
+  const mine = (lastFinished(view, 'mine') ?? view.mine)?.rating ?? null
+  const theirs = (lastFinished(view, 'theirs') ?? view.theirs)?.rating ?? null
+  if (whose === 'tu') return theirs
+  if (whose === 'yo') return mine
+  return mine ?? theirs
 }
 
 const plain = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').trim()
@@ -258,14 +332,18 @@ export function matchesText(view: BookView, text: string): boolean {
   return !wanted || plain(`${view.book.title} ${view.book.author}`).includes(wanted)
 }
 
-/** Finished books all together, in the order asked for. Unrated books go last when ordering by stars. */
+/**
+ * Finished books all together, in the order asked for. Unrated books go last when ordering by stars. A book
+ * standing in more than one year goes only once.
+ */
 export function sortViews(views: BookView[], order: ShelfOrder, whose: Whose = 'todos'): BookView[] {
   const title = (a: BookView, b: BookView) => a.book.title.localeCompare(b.book.title, 'es', { sensitivity: 'base' })
-  const sorted = [...views]
+  const sorted = [...new Map(views.map((view) => [view.book.id, view])).values()]
   if (order === 'titulo') return sorted.sort(title)
   if (order === 'autor') {
     return sorted.sort((a, b) => (a.book.author || '\uffff').localeCompare(b.book.author || '\uffff', 'es', { sensitivity: 'base' }) || title(a, b))
   }
   if (order === 'puntuacion') return sorted.sort((a, b) => (ratingOf(b, whose) ?? 0) - (ratingOf(a, whose) ?? 0) || title(a, b))
-  return sorted.sort((a, b) => (shelvedOn(b) ?? '').localeCompare(shelvedOn(a) ?? ''))
+  const latest = (view: BookView) => shelvedDays(view).slice(-1)[0] ?? ''
+  return sorted.sort((a, b) => latest(b).localeCompare(latest(a)))
 }

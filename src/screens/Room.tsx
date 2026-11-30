@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { Link, useNavigate } from 'react-router'
 import { chooseCandle, lightCandle } from '@/lib/actions'
 import {
-  bookViews, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isPaused, matchesText, sortViews, live, nightstand, pile, progressOf, shelves, standGroups,
+  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isPaused, matchesText, sortViews, live, nightstand, pile, progressOf, shelves, standGroups,
   minutesTonight, waxAfter, type BookView, type ShelfOrder, type Whose,
 } from '@/lib/model'
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
@@ -13,12 +13,13 @@ import { reviewsOf, waitingFor } from '@/lib/slips'
 import { useSyncStatus } from '@/lib/sync/store'
 import { capital, fmtDay, fmtMinutes, fmtToday, nightOf } from '@/lib/time'
 import type { Book, Profile } from '@/lib/types'
+import { letterYears } from '@/lib/letter'
 import { memoryFor, memoryLine } from '@/lib/memory'
 import { usePeople, useNow, useSession, useWink } from '@/session'
 import { Cover, Lying } from '@/ui/Book'
 import { Candle } from '@/ui/Candle'
 import { ReadingStillLife, RoomScene } from '@/ui/RoomArt'
-import { BookOpen, Chevron, Flame, Paper, Plus, Spines, Search, More } from '@/ui/icons'
+import { Chevron, Flame, Paper, Plus, Spines, Search, More } from '@/ui/icons'
 import { PendingBooks, ShelfCabinet, ShelfViewSwitch } from '@/ui/Library'
 import { useShelfView } from '@/lib/shelfView'
 import { Plank, Shelf, type ShelfItem } from '@/ui/Shelf'
@@ -47,6 +48,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const theirsPaused = isPaused(partner, now)
   const mineLit = isBurning(me, now)
   const theirsLit = isBurning(partner, now)
+  // A candle left burning (for hours, or since another night) is not someone reading; nor is one whose book is gone.
+  const mineForgotten = candleForgotten(me, now)
+  const theirsForgotten = candleForgotten(partner, now)
   const tonight = nightOf(new Date(now))
   const theirNights = useMemo(() => (partner ? nightsOf(sessions, partner.id) : new Set<string>()), [sessions, partner])
   const shared = useMemo(() => sharedNights(nightsOf(sessions, me.id), theirNights), [sessions, me.id, theirNights])
@@ -59,6 +63,8 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     return reading ? db.books[reading.book_id] : undefined
   }
   const theirBook = bookOf(partner)
+  /** They are reading now: a flame that is not a forgotten one, on a book that is still there. */
+  const theirsReading = theirsLit && !theirsForgotten && !!theirBook
 
   const light = () => {
     if (!chosen?.mine) {
@@ -85,22 +91,33 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const theirMinutes = minutesTonight(sessions, partner, tonight, now)
 
   let line: ReactNode
-  if (mineLit && theirsLit) line = 'Estáis leyendo los dos.'
-  else if (theirsLit && partner) {
+  if (mineLit && theirsReading) line = 'Estáis leyendo los dos.'
+  else if (theirsReading && partner) {
     line = (
       <>
         {partner.name} está leyendo{theirBook ? <> <em>{theirBook.title}</em></> : ''}. ¿Enciendes la tuya?
       </>
     )
-  } else if (minePaused) line = 'Tu velada está en pausa. Toca tu vela para volver.'
+  } else if (mineForgotten) line = 'Tu vela lleva mucho rato encendida. Tócala para apagarla.'
+  else if (minePaused) line = 'Tu velada está en pausa. Toca tu vela para volver.'
   else if (mineLit) line = partner ? `Tu vela está encendida. ${partner.name} la ve.` : 'Tu vela está encendida.'
+  else if (theirsLit && partner) line = `${partner.name} tiene la vela encendida desde hace rato.`
   else if (!chosen) line = 'Pon un libro en la mesita y enciende tu vela.'
   else line = nights ?? 'Las dos velas esperan.'
+  /** Both reading: their candle takes a wink. */
+  const canWink = mineLit && !mineForgotten && theirsReading
 
   const wink = useWink(partner?.name)
   const memory = useMemo(
     () => memoryFor(views, nightOf(new Date(now)), new Set(sessions.map((s) => s.reading_id))),
     [views, sessions, now],
+  )
+  // December and January: the year's letter takes the place of a memory, as the year closes and just after.
+  const month = new Date(now).getMonth()
+  const letterYear = month === 11 ? new Date(now).getFullYear() : month === 0 ? new Date(now).getFullYear() - 1 : null
+  const seasonLetter = useMemo(
+    () => (letterYear !== null && letterYears(db, me.id).includes(letterYear) ? letterYear : null),
+    [db, me.id, letterYear],
   )
   const noticed = useNoticed(me.id)
   // Notes of theirs I can read and whose notice I haven't tapped yet. Tapped once, it is not said again.
@@ -184,12 +201,15 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       summary={<>{books.length === 1 ? 'un libro' : `${books.length} libros`}{whose === 'todos' && nightsIn(year) > 0 && ` · ${nightsIn(year) === 1 ? 'una noche' : `${nightsIn(year)} noches`}`}</>}
       open={searching}
       archive={!first}
-      controls={<>
-        {!searching && whose === 'todos' && <Link to={`/carta/${year}`} className="shelf-letter" aria-label={`La carta de ${year}`} title={`La carta de ${year}`}><Paper size={18} /></Link>}
-        {first && <ShelfViewSwitch view={shelfView} />}
-      </>}
+      controls={first ? <ShelfViewSwitch view={shelfView} /> : undefined}
     >
       <Shelf items={books.map(item((s) => s === 'terminado'))} onOpen={take} view={shelfView} />
+      {!searching && whose === 'todos' && (
+        <Link to={`/carta/${year}`} className="shelf-letter">
+          <Paper size={17} />
+          La carta de {year}
+        </Link>
+      )}
     </ShelfCabinet>
   )
   return (
@@ -212,7 +232,6 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 14px)' }}
       >
         <p className="eyebrow room-date">{capital(fmtToday(new Date(now)))}</p>
-        <BookOpen size={19} className="room-mark" />
       </header>
 
       {section === 'velas' && (
@@ -242,18 +261,18 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               <button
                 type="button"
                 className="rise rounded-[20px]"
-                disabled={!(mineLit && theirsLit)}
-                aria-label={mineLit && theirsLit ? `La vela de ${partner.name}. Mandarle un guiño` : `La vela de ${partner.name}`}
+                disabled={!canWink}
+                aria-label={canWink ? `La vela de ${partner.name}. Mandarle un guiño` : `La vela de ${partner.name}`}
                 onClick={wink.send}
               >
                 <span className={`theirs block ${theirsLit ? '' : 'unlit'}`}>
-                  <Candle color={partner.color} lit={theirsLit} paused={theirsPaused} wax={waxAfter(theirMinutes)} lean={mineLit ? 1 : 0} tremble={wink.received} />
+                  <Candle color={partner.color} lit={theirsLit} paused={theirsPaused} wax={theirsForgotten ? 0 : waxAfter(theirMinutes)} lean={mineLit ? 1 : 0} tremble={wink.received} />
                 </span>
               </button>
             </div>
           )}
           <div className="flex w-[calc(var(--candle)+36px)] justify-center">
-            <MyCandle me={me} lit={mineOpen} flame={mineLit} paused={minePaused} wax={waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
+            <MyCandle me={me} lit={mineOpen} flame={mineLit} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
           </div>
         </div>
         <Plank />
@@ -265,6 +284,8 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               <p className="quiet text-[15px] whitespace-nowrap">
                 {theirsPaused
                   ? `en pausa · ${fmtMinutes(theirMinutes)} hoy`
+                  : theirsLit && !theirsReading
+                  ? 'encendida hace rato'
                   : theirsLit
                   ? theirMinutes > 0 ? `leyendo · ${fmtMinutes(theirMinutes)} hoy` : 'acaba de encenderla'
                   : theirMinutes > 0 ? `${fmtMinutes(theirMinutes)} hoy` : theirNights.has(tonight) ? 'ya ha leído hoy' : 'aún no ha leído hoy'}
@@ -275,14 +296,17 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             <p className="text-[18px] font-medium">Tú</p>
             {minePaused ? (
               <p className="quiet text-[15px] whitespace-nowrap">en pausa · {fmtMinutes(myMinutes)} hoy</p>
+            ) : mineForgotten ? (
+              <p className="quiet text-[15px] whitespace-nowrap">encendida hace rato</p>
             ) : mineLit ? (
               <p className="quiet text-[15px] whitespace-nowrap">{myMinutes > 0 ? `leyendo · ${fmtMinutes(myMinutes)} hoy` : 'recién encendida'}</p>
+            ) : !knowsTheGesture() ? (
+              // Until it has been lit a few times here, the room keeps saying how.
+              <p className="text-[15.5px] whitespace-nowrap text-flame-ink">mantén para encender</p>
             ) : myMinutes > 0 ? (
               <p className="quiet text-[15px] whitespace-nowrap">{fmtMinutes(myMinutes)} hoy</p>
-            ) : knowsTheGesture() ? (
-              <p className="quiet text-[15px] whitespace-nowrap">{myNights.has(tonight) ? 'ya has leído hoy' : 'aún no has leído hoy'}</p>
             ) : (
-              <p className="text-[15.5px] whitespace-nowrap text-flame-ink">mantén para encender</p>
+              <p className="quiet text-[15px] whitespace-nowrap">{myNights.has(tonight) ? 'ya has leído hoy' : 'aún no has leído hoy'}</p>
             )}
             {!mineOpen && (
               <span aria-hidden className="mx-auto mt-1.5 block h-[3px] w-[92px] overflow-hidden rounded-full" style={{ background: 'color-mix(in oklab, var(--flame) 20%, transparent)', opacity: 'var(--holding, 0)', transition: 'opacity 160ms' } as CSSProperties}>
@@ -322,7 +346,10 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             ))}
           </ol>
         )}
-        {mineLit && theirsLit && partner && <p className="quiet relative mt-3 text-center text-[15px]">Toca su vela para mandarle un guiño.</p>}
+        {partner && canWink && <p className="quiet relative mt-3 text-center text-[15px]">Toca su vela para mandarle un guiño.</p>}
+        {partner && !canWink && (mineLit || theirsReading) && (
+          <p className="quiet relative mt-3 text-center text-[15px]">Cuando leáis los dos, toca su vela y le llegará un guiño.</p>
+        )}
       </section>
 
 
@@ -368,10 +395,17 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       )}
 
       {/* ── Lo que vuelve ── */}
-      {memory && partner && (
+      {memory && partner ? (
         <Link to={`/libro/${memory.book.id}`} className="rise mt-9 block text-center" style={{ '--i': 3 } as CSSProperties}>
           <span className="eyebrow block">{memoryLine(memory, partner.name)}</span>
           <span className="mt-1 block text-[22px] italic underline decoration-rule underline-offset-[6px]">{memory.book.title}</span>
+        </Link>
+      ) : seasonLetter !== null && (
+        <Link to={`/carta/${seasonLetter}`} className="rise mt-9 block text-center" style={{ '--i': 3 } as CSSProperties}>
+          <span className="eyebrow block">
+            {month === 11 ? (partner ? 'Antes de que acabe el año, leed' : 'Antes de que acabe el año, lee') : partner ? 'Lo que os dejó el año pasado' : 'Lo que te dejó el año pasado'}
+          </span>
+          <span className="mt-1 block text-[22px] italic underline decoration-rule underline-offset-[6px]">La carta de {seasonLetter}</span>
         </Link>
       )}
 
@@ -467,7 +501,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             <h1 id="estanteria">La <em>estantería</em></h1>
             <p>Historias que se quedan.</p>
           </div>
-          <Link to="/anadir" className="room-add shelf-add" aria-label="Añadir un libro"><Plus size={21} /></Link>
+          <Link to="/anadir" className="btn btn-soft room-add shelf-add !min-h-11 !gap-1.5 !px-4 !text-[16px]">
+            <Plus size={18} /> Añadir
+          </Link>
         </div>
 
         {partner && hasLibrary && (
@@ -524,7 +560,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             <p>{hasLibrary ? 'Prueba con otro título, autor o lector.' : `Aquí irán quedando los lomos de lo que ${partner ? 'leáis' : 'leas'}. Cada uno con su cinta.`}</p>
             {hasLibrary
               ? <button type="button" onClick={() => { setText(''); setWhose('todos') }}>Ver todos los libros</button>
-              : <Link className="shelf-empty-add" to="/anadir">Añadir un libro</Link>}
+              : <Link className="btn btn-primary mt-5" to="/anadir"><Plus size={20} /> Añadir un libro</Link>}
           </div>
         )}
 
@@ -634,7 +670,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
 
       <StatusSheet reading={statusFor?.mine ?? null} book={statusFor?.book} onClose={() => setStatusFor(null)} />
 
-      {(remote.ensayo || status.pending > 0 || status.offline) && (
+      {(remote.ensayo || status.pending > 0 || status.offline || status.failing || status.refused.length > 0) && (
         <p className="room-sync quiet mt-12 text-center text-[15px]">
           {remote.ensayo
             ? 'Modo ensayo: todo vive en este navegador.'
@@ -642,7 +678,11 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               ? status.pending
                 ? `Sin conexión: ${status.pending === 1 ? 'un cambio espera' : `${status.pending} cambios esperan`} en este móvil.`
                 : 'Sin conexión. Todo sigue funcionando.'
-              : 'Guardando…'}
+              : status.failing
+                ? 'El servidor no responde; lo reintentamos solos.'
+                : status.refused.length
+                  ? 'Hay un cambio que no se ha podido guardar. Lo tienes en «Tú».'
+                  : 'Guardando…'}
         </p>
       )}
     </main>
@@ -746,7 +786,7 @@ function OpenBook({ view, partner, kind, candle, onMoveCandle, onStatus, i }: Op
       <Link to={`/libro/${book.id}`} className={`open-book-link pressable flex items-center gap-3.5 py-3 pl-[20px] ${mine ? 'pr-[52px]' : 'pr-4'}`}>
         <Cover book={book} width={90} />
         <div className="min-w-0 flex-1">
-          <h3 className="open-book-title text-[22px] leading-tight">{book.title}</h3>
+          <h2 className="open-book-title text-[22px] leading-tight">{book.title}</h2>
           <p className="quiet truncate text-[16px] italic">{book.author}</p>
           <div className="relative mt-2 h-[13px]" aria-hidden>
             <div className="absolute inset-x-0 top-[5px] h-[3px] rounded-full bg-rule" />
@@ -783,7 +823,7 @@ function OpenBook({ view, partner, kind, candle, onMoveCandle, onStatus, i }: Op
           {mine.status === 'leyendo' && (
             <button
               type="button"
-              className={`grid h-10 w-10 place-items-center rounded-full transition-colors ${candle ? 'text-flame-ink' : 'text-muted opacity-70'}`}
+              className={`grid h-11 w-11 place-items-center rounded-full transition-colors ${candle ? 'text-flame-ink' : 'text-muted opacity-70'}`}
               style={candle ? { background: 'color-mix(in oklab, var(--flame) 18%, transparent)' } : undefined}
               aria-pressed={candle}
               aria-label={candle ? `Tu vela es para ${book.title}` : `Poner mi vela en ${book.title}`}
@@ -792,14 +832,14 @@ function OpenBook({ view, partner, kind, candle, onMoveCandle, onStatus, i }: Op
               <Flame size={19} />
             </button>
           )}
-          <button type="button" className="grid h-10 w-10 place-items-center rounded-full text-muted" aria-label={`Cambiar el estado de ${book.title}`} onClick={onStatus}>
+          <button type="button" className="grid h-11 w-11 place-items-center rounded-full text-muted" aria-label={`Cambiar el estado de ${book.title}`} onClick={onStatus}>
             <More size={20} />
           </button>
         </div>
       )}
       {!join && <Link to={'/libro/' + book.id} className="open-book-footer"><span>{me ? 'Volver a estas páginas' : 'Descubrir este libro'}</span><span aria-hidden>↗</span></Link>}
       {join && (
-        <Link to={`/libro/${book.id}?unirme=1`} className="quiet flex min-h-10 items-center border-t border-rule pl-[20px] text-[15px] underline decoration-rule underline-offset-4">
+        <Link to={`/libro/${book.id}?unirme=1`} className="quiet flex min-h-11 items-center border-t border-rule pl-[20px] text-[15px] underline decoration-rule underline-offset-4">
           Yo también quiero leerlo
         </Link>
       )}

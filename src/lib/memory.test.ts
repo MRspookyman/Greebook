@@ -30,4 +30,12 @@ describe('recuerdos', () => {
     const memory = memoryFor([view('a', undefined, '2023-11-10')], '2026-11-10', all)
     expect(memoryLine(memory!, 'Javier')).toBe('Hoy hace 3 años Javier terminaba')
   })
+  it('recuerda también la primera vez de un libro que ahora se relee', () => {
+    const reread: BookView = {
+      ...view('a'),
+      mine: { id: 'a-m2', status: 'leyendo', finished_on: null } as Reading,
+      myPast: [{ id: 'a-m', status: 'terminado', finished_on: '2024-11-10' } as Reading],
+    }
+    expect(memoryFor([reread], '2026-11-10', all)).toMatchObject({ book: { id: 'a' }, years: 2, who: 'mine' })
+  })
 })

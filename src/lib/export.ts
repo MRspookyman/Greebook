@@ -1,5 +1,5 @@
 import { bookViews, live } from './model'
-import type { Db, Reading, Status } from './types'
+import type { Book, Db, Reading, Status } from './types'
 import type { Sheet } from './xlsx'
 
 const STATUS: Record<Status, string> = {
@@ -14,8 +14,8 @@ const day = (iso?: string | null) => (iso ? { day: iso } : null)
 
 /**
  * My reading as a workbook that reads like a diary: one sheet per year, and in it each book I finished that
- * year with its stars, when I started and finished it, and what I wrote about it as a whole. Books not
- * finished yet go on a last sheet.
+ * year with its stars, when I started and finished it, and what I wrote about it as a whole. A book read again
+ * is on the sheet of each year it was finished. Books not finished yet go on a last sheet.
  */
 export function exportSheets(db: Db, me: string): Sheet[] {
   const views = bookViews(db, me).filter((view) => view.mine)
@@ -27,11 +27,14 @@ export function exportSheets(db: Db, me: string): Sheet[] {
       .map((slip) => slip.body!.trim())
       .join('\n\n')
 
-  const byYear = new Map<string, typeof views>()
+  type Done = { book: Book; reading: Reading }
+  const byYear = new Map<string, Done[]>()
   for (const view of views) {
-    if (view.mine!.status !== 'terminado') continue
-    const year = view.mine!.finished_on?.slice(0, 4) ?? 'Sin fecha'
-    byYear.set(year, [...(byYear.get(year) ?? []), view])
+    for (const reading of [...(view.myPast ?? []), view.mine!]) {
+      if (reading.status !== 'terminado') continue
+      const year = reading.finished_on?.slice(0, 4) ?? 'Sin fecha'
+      byYear.set(year, [...(byYear.get(year) ?? []), { book: view.book, reading }])
+    }
   }
   const years: Sheet[] = [...byYear.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
@@ -39,8 +42,8 @@ export function exportSheets(db: Db, me: string): Sheet[] {
       name: year,
       header: ['Título', 'Autor', 'Año del libro', 'Estrellas', 'Empezado', 'Terminado', 'Lo que me pareció'],
       rows: books
-        .sort((a, b) => (a.mine!.finished_on ?? '').localeCompare(b.mine!.finished_on ?? '') || a.book.title.localeCompare(b.book.title, 'es'))
-        .map(({ book, mine }) => [book.title, book.author, book.year, mine!.rating, day(mine!.started_on), day(mine!.finished_on), summary(book.id)]),
+        .sort((a, b) => (a.reading.finished_on ?? '').localeCompare(b.reading.finished_on ?? '') || a.book.title.localeCompare(b.book.title, 'es'))
+        .map(({ book, reading }) => [book.title, book.author, book.year, reading.rating, day(reading.started_on), day(reading.finished_on), summary(book.id)]),
       widths: [36, 26, 13, 10, 12, 12, 80],
     }))
 

@@ -55,6 +55,15 @@ commit;
 begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', :'javier', true);
+-- Aún sin marcapáginas en el libro: la nota oculta no se lee (ni viajaría en el aviso).
+do $$ begin
+  assert (select locked and body is null from slips_for_me() where id = '40000000-0000-0000-0000-000000000001'),
+    'sin marcapáginas, la nota oculta sigue sin texto';
+  assert (select not locked and body = 'A la vista' from slips_for_me() where id = '40000000-0000-0000-0000-000000000009'),
+    'sin marcapáginas, la nota a la vista se lee';
+  assert pg_temp.fails($q$select open_slip('40000000-0000-0000-0000-000000000001')$q$),
+    'sin marcapáginas, la nota oculta no se puede abrir';
+end $$;
 insert into readings (id, book_id, total, position, status)
   values ('20000000-0000-0000-0000-00000000000b', :'libro', 400, 100, 'leyendo');
 do $$ begin
@@ -125,6 +134,22 @@ select set_config('realtime.topic', 'pareja:' || :'laura' || ':' || :'javier', t
 insert into realtime.messages (topic, extension) values ('x', 'broadcast');
 commit;
 
+-- ── Javier vuelve a leerlo: un marcapáginas nuevo, y el terminado se queda como estaba ──
+-- (En otra transacción, para que el nuevo sea de verdad el más reciente.)
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'javier', true);
+insert into readings (id, book_id, total, position, status, started_on)
+  values ('20000000-0000-0000-0000-0000000000bb', :'libro', 400, 0, 'leyendo', '2026-11-20');
+do $$ begin
+  assert (select count(*) from readings where user_id = auth.uid()) = 2, 'releer pone un segundo marcapáginas';
+  assert (select status = 'terminado' from readings where id = '20000000-0000-0000-0000-00000000000b'),
+    'la lectura terminada sigue terminada';
+  assert (select not locked and body = 'Aquí lloré mucho' from slips_for_me() where id = '40000000-0000-0000-0000-000000000001'),
+    'al releer, la nota ya encontrada no se vuelve a ocultar';
+end $$;
+commit;
+
 -- ── La tercera cuenta no ve nada ──
 begin;
 set local role authenticated;
@@ -166,6 +191,8 @@ set local role service_role;
 do $$ begin
   assert (select slip_locked_for('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000b')) = false,
     'el servicio sabe que Javier ya lo puede leer';
+  assert (select slip_locked_for('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000c')) = true,
+    'y que para quien no tiene marcapáginas en el libro sigue doblado';
 end $$;
 commit;
 

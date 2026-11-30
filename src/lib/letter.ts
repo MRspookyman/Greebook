@@ -1,4 +1,4 @@
-import { bookViews, live, shelves, tally, type BookView } from './model'
+import { bookViews, finishedReadings, live, shelves, tally, type BookView } from './model'
 import { nightsOf, sharedNights } from './nights'
 import type { Db, Slip } from './types'
 
@@ -54,8 +54,9 @@ export function letterFor(db: Db, me: string, year: number): Letter | null {
   return {
     year,
     books,
-    together: books.filter((view) => view.mine?.status === 'terminado' && view.theirs?.status === 'terminado'),
-    favourites: books.filter((view) => view.mine?.rating === 5 || view.theirs?.rating === 5),
+    together: books.filter((view) => finishedReadings(view, 'mine').length > 0 && finishedReadings(view, 'theirs').length > 0),
+    // The stars given on finishing it that year: a reread is judged again.
+    favourites: books.filter((view) => finishedReadings(view).some((r) => r.rating === 5 && r.finished_on!.startsWith(prefix))),
     nights,
     shared: shared.length,
     minutes,

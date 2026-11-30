@@ -9,7 +9,8 @@ estáticos). Nada más.
 
 1. Supabase → **SQL Editor** → pega entero `supabase/migrations/0001_greenbook.sql` → **Run**. Después, igual,
    `supabase/migrations/0002_siguiente.sql`, `0003_notas_abiertas.sql`, `0004_notas_ocultas.sql`,
-   `0005_portadas_con_foto.sql`, `0006_emparejar.sql` y `0007_vela_en_pausa.sql`.
+   `0005_portadas_con_foto.sql`, `0006_emparejar.sql`, `0007_vela_en_pausa.sql`,
+   `0008_notas_sin_marcapaginas.sql` y `0009_relecturas.sql`.
    - **Borra todos los datos anteriores** (libros, sesiones, citas…).
    - Conserva vuestras dos cuentas, los nombres, quién es pareja de quién y un color para cada uno.
 2. Ya está. Entráis con el mismo email y contraseña.
@@ -22,7 +23,7 @@ Limpieza opcional de lo que ya no se usa (no molesta si se queda):
 
 ### Si es un proyecto nuevo
 
-1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0007`).
+1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0009`).
 2. Abre la app y pulsa **Es mi primera vez: crear una cuenta**. La otra persona hace lo mismo en su móvil.
    - Si en Authentication → Sign In / Providers → Email está activado «Confirm email», cada cuenta tiene que
      confirmar su correo antes de entrar. Para dos personas es más cómodo desactivarlo.
@@ -31,6 +32,23 @@ Limpieza opcional de lo que ya no se usa (no molesta si se queda):
    que lo abre (o lo escribe en **Tú → Tengo un código**). Quedáis emparejados al momento.
 
 `supabase/seed.sql` sigue valiendo si preferís crear y emparejar las cuentas a mano desde el SQL Editor.
+
+### Al actualizar una instalación que ya funciona
+
+Ejecuta en el SQL Editor solo las migraciones nuevas, en orden (de la `0002` en adelante todas se pueden
+repetir sin miedo; la `0001` **no**: borra los datos). La `0008` hace que una nota oculta siga oculta, también
+en los avisos, mientras tu pareja no haya puesto su marcapáginas en ese libro. La `0009` es para volver a leer un
+libro: una nota oculta que ya encontraste no se vuelve a ocultar al empezarlo otra vez.
+
+### Recuperar la contraseña
+
+En la pantalla de entrada está **¿Has olvidado la contraseña?**: Supabase manda un correo con un enlace que
+vuelve a la app y pide una contraseña nueva. Para que ese enlace lleve a vuestra app y no a `localhost`:
+
+- Authentication → **URL Configuration** → **Site URL**: la dirección de la app (p. ej. `https://greebook.<cuenta>.workers.dev`).
+- En la misma pantalla, **Redirect URLs**: añade esa misma dirección (y `http://localhost:5173` si la probáis en el portátil).
+
+El correo sale con la plantilla «Reset Password» de Authentication → Emails; podéis traducirla si queréis.
 
 ### Tiempo real
 

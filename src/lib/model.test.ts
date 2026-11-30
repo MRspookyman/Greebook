@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  bookViews, byNewest, candleReading, dropped, heldBy, isLit, isNext, matchesText, ratingOf, sortViews, nightstand, pile, shelves, standGroups, tally, minutesTonight, waxAfter, isPaused, isBurning, burnedMs,
+  bookViews, byNewest, candleReading, dropped, heldBy, isLit, isNext, matchesText, ratingOf, sortViews, nightstand, pile, shelves, standGroups, tally, minutesTonight, waxAfter, isPaused, isBurning, burnedMs, candleForgotten,
+  currentReading,
 } from './model'
 import { stepMinutes } from './time'
 import { emptyDb, type Book, type Db, type Reading, type Session } from './types'
@@ -84,6 +85,48 @@ describe('la habitación', () => {
     expect(result[1].books.map((v) => v.book.id)).toEqual(['a'])
   })
 
+  it('releer un libro lo deja en la estantería de cada año en que se terminó', () => {
+    const data = db(
+      [book('a'), book('bb')],
+      [
+        reading('1', 'me', 'a', { status: 'terminado', finished_on: '2024-05-03', rating: 3, created_at: '2024-04-01T00:00:00Z' }),
+        reading('2', 'me', 'a', { status: 'terminado', finished_on: '2026-02-10', rating: 5, created_at: '2026-01-20T00:00:00Z' }),
+        reading('3', 'me', 'bb', { status: 'terminado', finished_on: '2026-01-05' }),
+      ],
+    )
+    const views = bookViews(data, 'me')
+    const a = views.find((v) => v.book.id === 'a')!
+    expect(a.mine?.id).toBe('2')
+    expect(a.myPast?.map((r) => r.id)).toEqual(['1'])
+    const result = shelves(views)
+    expect(result.map((s) => s.year)).toEqual([2026, 2024])
+    expect(result[0].books.map((v) => v.book.id)).toEqual(['bb', 'a'])
+    expect(result[1].books.map((v) => v.book.id)).toEqual(['a'])
+    expect(ratingOf(a)).toBe(5)
+    // All together, each book stands only once.
+    expect(sortViews(result.flatMap((s) => s.books), 'titulo').map((v) => v.book.id)).toEqual(['a', 'bb'])
+  })
+
+  it('mientras se relee, sigue en la estantería y abierto en la mesita', () => {
+    const data = db(
+      [book('a')],
+      [
+        reading('1', 'me', 'a', { status: 'terminado', finished_on: '2024-05-03', rating: 4, created_at: '2024-04-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' }),
+        reading('2', 'me', 'a', { status: 'leyendo', position: 20, created_at: '2026-10-01T00:00:00Z' }),
+      ],
+    )
+    const views = bookViews(data, 'me')
+    // The newest reading is the bookmark, even if the older one was touched later (its stars changed).
+    expect(views[0].mine?.id).toBe('2')
+    expect(currentReading(data, 'me', 'a')?.id).toBe('2')
+    expect(nightstand(views, []).map((v) => v.book.id)).toEqual(['a'])
+    expect(shelves(views).map((s) => s.year)).toEqual([2024])
+    expect(heldBy(views[0], 'yo', 'terminado')).toBe(true)
+    expect(heldBy(views[0], 'yo', 'leyendo')).toBe(true)
+    expect(ratingOf(views[0], 'yo')).toBe(4)
+    expect(dropped(views)).toEqual([])
+  })
+
   it('un libro está dejado solo si nadie lo sigue ni lo terminó', () => {
     const data = db(
       [book('a'), book('bb')],
@@ -131,6 +174,25 @@ describe('la vela', () => {
     expect(isBurning(burning, now)).toBe(true)
     expect(burnedMs(burning, now)).toBe(30 * 60_000)
     expect(isPaused({ candle_lit_at: null, candle_paused_at: '2026-11-10T21:40:00Z' }, now)).toBe(false)
+  })
+  it('una vela olvidada se nota, y no carga sus horas a esta noche', () => {
+    // Local times: the night turns at 4 a.m. on this device's clock.
+    const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute)
+    const lit = (from: Date, paused: Date | null = null) => ({ id: 'a', candle_lit_at: from.toISOString(), candle_paused_at: paused?.toISOString() ?? null })
+    // Lit at ten, back the next evening at eight: forgotten, and tonight has read nothing yet.
+    const forgotten = lit(at(10, 22))
+    expect(candleForgotten(forgotten, at(11, 20).getTime())).toBe(true)
+    expect(minutesTonight([], forgotten, '2026-11-11', at(11, 20).getTime())).toBe(0)
+    // A long evening is not a forgotten one; four hours and a bit is.
+    expect(candleForgotten(lit(at(10, 21)), at(10, 23, 30).getTime())).toBe(false)
+    expect(candleForgotten(lit(at(10, 19)), at(10, 23, 30).getTime())).toBe(true)
+    // Still burning past 4 a.m., on a later night, even if it has not been long.
+    expect(candleForgotten(lit(at(11, 3)), at(11, 4, 30).getTime())).toBe(true)
+    // Paused, the time stands still: half an hour read last night is still half an hour, and it is last night's.
+    const paused = lit(at(10, 22), at(10, 22, 30))
+    expect(candleForgotten(paused, at(11, 21).getTime())).toBe(false)
+    expect(minutesTonight([], paused, '2026-11-11', at(11, 21).getTime())).toBe(0)
+    expect(candleForgotten({ candle_lit_at: null }, at(11, 21).getTime())).toBe(false)
   })
 })
 

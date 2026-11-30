@@ -18,6 +18,7 @@
     "@fontsource-variable/newsreader": "^5.3.0",
     "@fontsource/caveat": "^5.3.0",
     "@supabase/supabase-js": "^2.119.0",
+    "barcode-detector": "^3.2.5",
     "idb-keyval": "^6.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -26,7 +27,8 @@
     "workbox-expiration": "^7.4.1",
     "workbox-precaching": "^7.4.1",
     "workbox-routing": "^7.4.1",
-    "workbox-strategies": "^7.4.1"
+    "workbox-strategies": "^7.4.1",
+    "zxing-wasm": "3.1.8"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.4",

@@ -1,4 +1,4 @@
-import type { BookView } from './model'
+import { finishedReadings, type BookView } from './model'
 import type { Book } from './types'
 
 export interface Memory {
@@ -10,24 +10,22 @@ export interface Memory {
 
 /**
  * «Hoy hace un año terminabais Patria»: a book one of you finished on this same day in an earlier year.
- * `withEvenings` holds the readings that have evenings: a book added as «ya lo leí» has no real day.
+ * A book read more than once is remembered for each time.
  */
 export function memoryFor(views: BookView[], today: string, withEvenings: ReadonlySet<string>): Memory | null {
   const monthDay = today.slice(4)
   const found: Memory[] = []
   for (const view of views) {
-    const hit = (r: BookView['mine']) =>
-      !!r && r.status === 'terminado' && !!r.finished_on && r.finished_on.slice(4) === monthDay &&
-      r.finished_on < today && withEvenings.has(r.id)
-    const mine = hit(view.mine)
-    const theirs = hit(view.theirs)
-    if (!mine && !theirs) continue
-    const day = (mine ? view.mine : view.theirs)!.finished_on!
-    found.push({
-      book: view.book,
-      years: Number(today.slice(0, 4)) - Number(day.slice(0, 4)),
-      who: mine && theirs ? 'both' : mine ? 'mine' : 'theirs',
-    })
+    const hits = (who: 'mine' | 'theirs') =>
+      finishedReadings(view, who)
+        .filter((r) => r.finished_on!.slice(4) === monthDay && r.finished_on! < today && withEvenings.has(r.id))
+        .map((r) => r.finished_on!)
+    const mine = hits('mine')
+    const theirs = hits('theirs')
+    for (const day of new Set([...mine, ...theirs])) {
+      const who = mine.includes(day) && theirs.includes(day) ? 'both' : mine.includes(day) ? 'mine' : 'theirs'
+      found.push({ book: view.book, years: Number(today.slice(0, 4)) - Number(day.slice(0, 4)), who })
+    }
   }
   // The most recent one, and one read by both before one read alone.
   return found.sort((a, b) => a.years - b.years || Number(b.who === 'both') - Number(a.who === 'both'))[0] ?? null

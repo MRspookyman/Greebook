@@ -60,4 +60,18 @@ describe('la carta del año', () => {
   it('sin un mes que destaque, no nombra ninguno', () => {
     expect(letterFor(db, 'me', 2025)!.month).toBeNull()
   })
+  it('un libro releído cuenta en la carta de cada año, con las estrellas de esa vez', () => {
+    const again = (id: string, finished_on: string, rating: number, created_at: string) =>
+      ({ ...reading('me', 'd', finished_on, rating), id, created_at }) as Reading
+    const reread: Db = {
+      ...db,
+      books: { ...db.books, ...rows([book('d')]) },
+      readings: { ...db.readings, ...rows([again('d1', '2025-04-01', 3, '2025-03-01'), again('d2', '2026-06-01', 5, '2026-05-01')]) },
+    }
+    expect(letterFor(reread, 'me', 2025)!.books.map((v) => v.book.id)).toEqual(['d', 'c'])
+    expect(letterFor(reread, 'me', 2025)!.favourites.map((v) => v.book.id)).toEqual(['c'])
+    const letter = letterFor(reread, 'me', 2026)!
+    expect(letter.books.map((v) => v.book.id)).toEqual(['a', 'b', 'd'])
+    expect(letter.favourites.map((v) => v.book.id)).toEqual(['a', 'd'])
+  })
 })

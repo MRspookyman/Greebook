@@ -25,6 +25,15 @@ describe('buscar libros', () => {
     expect(books[0]).toMatchObject({ title: 'Nada', author: '', pages: null, year: null, isbn: null, cover_url: null })
   })
 
+  it('deja sin año ni páginas lo que el servidor no aceptaría', () => {
+    const books = fromGoogle({ items: [
+      { volumeInfo: { title: 'Año cero', publishedDate: '0000', pageCount: 25000 } },
+      { volumeInfo: { title: 'Año raro', publishedDate: '20201-01-01' } },
+      { volumeInfo: { title: 'Solo el año', publishedDate: '1605' } },
+    ] })
+    expect(books.map((b) => [b.year, b.pages])).toEqual([[null, null], [null, null], [1605, null]])
+  })
+
   it('lee un resultado de Open Library', () => {
     const [book] = fromOpenLibrary({
       docs: [{ key: '/works/OL1W', title: 'Rayuela', author_name: ['Julio Cortázar'], number_of_pages_median: 600,

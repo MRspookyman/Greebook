@@ -40,11 +40,6 @@ export interface Waiting {
   opening: boolean
 }
 
-const markOf = (db: Db, user: string, book: string): Reading | undefined =>
-  Object.values(db.readings)
-    .filter((r) => r.user_id === user && r.book_id === book && !r.deleted_at)
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]
-
 /** Every note of theirs I can open now, newest first. This is what the room hands back to you. */
 export function waitingFor(db: Db, me: string): Waiting[] {
   const out: Waiting[] = []
@@ -53,8 +48,12 @@ export function waitingFor(db: Db, me: string): Waiting[] {
     // Only notes between pages are handed over; a review is simply there, in its own place.
     if (slip.user_id === me || !book || book.deleted_at || slip.seen_at || slip.at == null) continue
     if (!slip.locked && slip.body != null) out.push({ kind: 'papel', book, slip, opening: false })
-    // Hidden as far as this phone knows, but by my own bookmark I can read it: it opens at the next sync.
-    else if (!isLocked(slip, me, markOf(db, me, slip.book_id))) out.push({ kind: 'papel', book, slip, opening: true })
+    // Hidden as far as this phone knows, but by my own bookmarks (any reading of it, as on the server) I can
+    // read it: it opens at the next sync.
+    else {
+      const mine = Object.values(db.readings).filter((r) => r.user_id === me && r.book_id === slip.book_id && !r.deleted_at)
+      if (!isLocked(slip, me, mine)) out.push({ kind: 'papel', book, slip, opening: true })
+    }
   }
   return out
 }

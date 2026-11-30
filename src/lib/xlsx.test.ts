@@ -72,4 +72,26 @@ describe('el Excel', () => {
     expect(sheets[2].rows).toEqual([['Patria', 'Alguien', 2016, 'Leyendo', { day: '2026-11-05' }, 'p. 120 de 300', '']])
     expect(xlsx(sheets).length).toBeGreaterThan(1000)
   })
+
+  it('un libro releído sale en el año de cada vez que lo terminé, y en «Sin terminar» si lo estoy releyendo', () => {
+    const stamp = '2024-01-01T10:00:00Z'
+    const reading = (id: string, extra: object) => ({
+      id, user_id: 'me', book_id: 'a', unit: 'paginas' as const, total: 300, position: 300, status: 'terminado' as const, started_on: null, finished_on: null,
+      rating: null, created_at: stamp, updated_at: stamp, deleted_at: null, ...extra,
+    })
+    const db: Db = {
+      ...emptyDb(),
+      books: { a: { id: 'a', title: 'Nada', author: 'Carmen Laforet', cover_url: null, pages: 300, year: 1945, isbn: null, added_by: 'me', created_at: stamp, updated_at: stamp, deleted_at: null } },
+      readings: {
+        1: reading('1', { finished_on: '2024-05-03', rating: 3 }),
+        2: reading('2', { finished_on: '2025-07-01', rating: 5, created_at: '2025-06-01T10:00:00Z' }),
+        3: reading('3', { status: 'leyendo', position: 40, started_on: '2026-11-20', created_at: '2026-11-20T10:00:00Z' }),
+      },
+    }
+    const sheets = exportSheets(db, 'me')
+    expect(sheets.map((s) => s.name)).toEqual(['2025', '2024', 'Sin terminar'])
+    expect(sheets[0].rows).toEqual([['Nada', 'Carmen Laforet', 1945, 5, null, { day: '2025-07-01' }, '']])
+    expect(sheets[1].rows).toEqual([['Nada', 'Carmen Laforet', 1945, 3, null, { day: '2024-05-03' }, '']])
+    expect(sheets[2].rows).toEqual([['Nada', 'Carmen Laforet', 1945, 'Leyendo', { day: '2026-11-20' }, 'p. 40 de 300', '']])
+  })
 })

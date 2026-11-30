@@ -47,6 +47,8 @@ async function build(admin: SupabaseClient, me: { id: string; name: string }, pa
     if (!book) return null
     if (what === 'papel') {
       if (slip.user_id !== me.id) return null
+      // The same rule as the app (slip_locked, 0009): hidden until their page, also while they have no
+      // bookmark in that book. Anything but a clear «false» keeps the text out of the notification.
       const locked = await one(admin.rpc('slip_locked_for', { p_slip: slip.id, p_viewer: partnerId }))
       return slipNotice({ name: me.name, book: book.title, bookId: slip.book_id, kind: slip.kind, page: slip.page, body: slip.body, locked: locked !== false })
     }

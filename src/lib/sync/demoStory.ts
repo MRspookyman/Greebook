@@ -109,6 +109,16 @@ export function story(db: Db, a: string, b: string): Db {
     started_on: null, finished_on: null, rating: null,
     created_at: at(addDays(today, -30)), updated_at: at(addDays(today, -30)), deleted_at: null,
   }
+
+  // «Nada», read a year and a half ago, open again: the first reading stays on that year's shelf.
+  const again = uuid(52, 2)
+  db.readings[again] = {
+    id: again, user_id: a, book_id: uuid(1, 1), unit: 'paginas', total: 256, position: 64, status: 'leyendo',
+    started_on: addDays(today, -5), finished_on: null, rating: null,
+    created_at: at(addDays(today, -5)), updated_at: at(addDays(today, -2)), deleted_at: null,
+  }
+  session(a, again, addDays(nightOf(now), -5), 0, 30, 'en el sofá')
+  session(a, again, addDays(nightOf(now), -2), 30, 64, 'en la cama')
   for (const id of [a, b]) db.profiles[id] = { ...db.profiles[id], welcomed_at: at(addDays(today, -400)) }
   return db
 }

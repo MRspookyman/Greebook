@@ -1,5 +1,8 @@
+import {
+  AUTHOR_MAX, NAME_MAX, SLIP_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
+} from './limits'
 import { fractionOf } from './lock'
-import { isLit } from './model'
+import { currentReading, isLit } from './model'
 import { isCover } from './photo'
 import { enqueue, getDb, getMe, keep, patch, save } from './sync/store'
 import { isoDate, minutesBetween, nightOf, parseDay } from './time'
@@ -12,8 +15,9 @@ const nowIso = () => new Date().toISOString()
 
 // ── You ──
 
-export function updateMe(changes: { name?: string; color?: Color; welcomed_at?: string }) {
-  patch('profiles', getMe(), changes)
+export function updateMe({ name, ...changes }: { name?: string; color?: Color; welcomed_at?: string }) {
+  const trimmed = name?.trim().slice(0, NAME_MAX)
+  patch('profiles', getMe(), trimmed ? { ...changes, name: trimmed } : changes)
 }
 
 // ── The candle ──
@@ -22,14 +26,15 @@ export function lightCandle(reading: Reading) {
   const me = getDb().profiles[getMe()]
   if (!me) return
   const already = isLit(me, Date.now())
+  // A finished book is read again: the candle is for the new reading.
+  const open = reading.status === 'leyendo' ? reading : openBook(reading)
   patch('profiles', me.id, {
     // Relighting for another book keeps the same flame burning.
     candle_lit_at: already ? me.candle_lit_at : nowIso(),
-    candle_reading_id: reading.id,
+    candle_reading_id: open.id,
     // A new flame starts burning; moving a lit one to another book leaves it as it was, paused or not.
     ...(already ? {} : { candle_paused_at: null }),
   })
-  if (reading.status !== 'leyendo') openBook(reading)
   if (!already) enqueue({ id: uid(), kind: 'notify', what: 'vela', ref: me.id })
 }
 
@@ -89,7 +94,8 @@ const eveningOf = (day: string) => {
 }
 
 /** Saves a «velada» and moves the bookmark. Blows the candle out if it was burning. */
-export function saveEvening({ reading, position, minutes, place, startedAt, day }: Evening): Session {
+export function saveEvening({ reading, position: wanted, minutes, place, startedAt, day }: Evening): Session {
+  const position = Math.max(0, Math.min(reading.total, Math.round(wanted)))
   const now = new Date()
   const past = !!day && day < nightOf(now)
   const began = past ? eveningOf(day) : (startedAt ?? (minutes ? new Date(now.getTime() - minutes * 60_000).toISOString() : now.toISOString()))
@@ -103,10 +109,10 @@ export function saveEvening({ reading, position, minutes, place, startedAt, day 
     user_id: reading.user_id,
     day: nightOf(new Date(began)),
     started_at: began,
-    minutes: minutes && minutes > 0 ? Math.min(1440, Math.round(minutes)) : null,
+    minutes: minutesOrNull(minutes),
     from_pos: Math.min(reading.position, position),
     to_pos: position,
-    place: place?.trim().slice(0, 40) || null,
+    place: placeOrNull(place),
     created_at: stamp,
     updated_at: stamp,
     deleted_at: null,
@@ -124,11 +130,11 @@ export function saveEvening({ reading, position, minutes, place, startedAt, day 
 }
 
 /**
- * Minutes the candle has been burning, as the first guess of how long you read. A candle no longer goes out
- * by itself, so one forgotten overnight is capped at the most an evening can hold; it is corrected on saving.
+ * Minutes the candle has been burning, as the first guess of how long you read. Only for a candle blown out
+ * on its own evening: a forgotten one (see `candleForgotten`) asks instead of guessing.
  */
 export function burnedMinutes(litAt: string, now: number): number {
-  return Math.min(600, minutesBetween(litAt, now))
+  return minutesBetween(litAt, now)
 }
 
 export interface EveningFix {
@@ -152,8 +158,8 @@ export function editSession(session: Session, { position, minutes, place, day }:
   patch('sessions', session.id, {
     to_pos: to,
     from_pos: Math.min(session.from_pos, to),
-    minutes: minutes && minutes > 0 ? Math.min(1440, Math.round(minutes)) : null,
-    place: place?.trim().slice(0, 40) || null,
+    minutes: minutesOrNull(minutes),
+    place: placeOrNull(place),
     ...(day && day !== session.day ? { day, started_at: eveningOf(day) } : {}),
   })
   if (reading && day && reading.started_on && day < reading.started_on) patch('readings', reading.id, { started_on: day })
@@ -195,12 +201,12 @@ export function addBook(candidate: NewBook): Book {
   const stamp = nowIso()
   const book: Book = {
     id: uid(),
-    title: candidate.title.trim().slice(0, 300),
-    author: candidate.author.trim().slice(0, 300),
+    title: candidate.title.trim().slice(0, TITLE_MAX),
+    author: candidate.author.trim().slice(0, AUTHOR_MAX),
     cover_url: isCover(candidate.cover_url) ? candidate.cover_url : null,
-    pages: candidate.pages,
-    year: candidate.year,
-    isbn: candidate.isbn,
+    pages: pagesOrNull(candidate.pages),
+    year: yearOrNull(candidate.year),
+    isbn: isbnOrNull(candidate.isbn),
     added_by: getMe(),
     created_at: stamp,
     updated_at: stamp,
@@ -210,7 +216,12 @@ export function addBook(candidate: NewBook): Book {
   return book
 }
 
-export function editBook(book: Book, changes: Partial<Pick<Book, 'title' | 'author' | 'pages' | 'cover_url'>>) {
+export function editBook(book: Book, { title, author, pages, cover_url }: Partial<Pick<Book, 'title' | 'author' | 'pages' | 'cover_url'>>) {
+  const changes: Partial<Book> = {}
+  if (title?.trim()) changes.title = title.trim().slice(0, TITLE_MAX)
+  if (author !== undefined) changes.author = author.trim().slice(0, AUTHOR_MAX)
+  if (pages !== undefined) changes.pages = pagesOrNull(pages)
+  if (cover_url !== undefined) changes.cover_url = isCover(cover_url) ? cover_url : null
   patch('books', book.id, changes)
 }
 
@@ -218,9 +229,20 @@ export function editBook(book: Book, changes: Partial<Pick<Book, 'title' | 'auth
 export interface RemovedBook {
   book: Book
   readings: Reading[]
+  /** The book stayed on the shelf: the other has a bookmark in it, and only mine went. */
+  kept: boolean
 }
 
-/** Takes a book off the shelf for both, with every bookmark of mine in it. */
+/** Whether the other has a bookmark of theirs in this book: then it is not mine alone to take off the shelf. */
+export function partnerHolds(book: Book): boolean {
+  const me = getMe()
+  return Object.values(getDb().readings).some((reading) => reading.book_id === book.id && reading.user_id !== me && !reading.deleted_at)
+}
+
+/**
+ * Takes a book off the shelf for both, with every bookmark of mine in it. If the other has a bookmark in it,
+ * the book and everything of theirs stays: only mine goes.
+ */
 export function removeBook(book: Book): RemovedBook {
   const stamp = nowIso()
   const readings = Object.values(getDb().readings).filter(
@@ -230,12 +252,13 @@ export function removeBook(book: Book): RemovedBook {
     snuffForReading(reading)
     patch('readings', reading.id, { deleted_at: stamp })
   }
-  patch('books', book.id, { deleted_at: stamp })
-  return { book, readings }
+  const kept = partnerHolds(book)
+  if (!kept) patch('books', book.id, { deleted_at: stamp })
+  return { book, readings, kept }
 }
 
-export function restoreBook({ book, readings }: RemovedBook) {
-  save('books', { ...(getDb().books[book.id] ?? book), deleted_at: null })
+export function restoreBook({ book, readings, kept }: RemovedBook) {
+  if (!kept) save('books', { ...(getDb().books[book.id] ?? book), deleted_at: null })
   for (const reading of readings) restoreBookmark(reading)
 }
 
@@ -257,12 +280,12 @@ export interface AlreadyStarted {
 }
 
 /** Puts my bookmark in a book (or moves the one I already have). */
-export function placeBookmark(book: Book, { status, unit, total, finishedYear, already }: Placement): Reading {
+export function placeBookmark(book: Book, { status, unit, total: wanted, finishedYear, already }: Placement): Reading {
+  const total = unit === 'porcentaje' ? 100 : totalWithin(wanted)
   const me = getMe()
   const today = isoDate(new Date())
-  const existing = Object.values(getDb().readings).find(
-    (r) => r.user_id === me && r.book_id === book.id && !r.deleted_at,
-  )
+  const year = yearOrNull(finishedYear)
+  const existing = currentReading(getDb(), me, book.id)
   const stamp = nowIso()
   const finished = status === 'terminado'
   const reading: Reading = {
@@ -274,7 +297,7 @@ export function placeBookmark(book: Book, { status, unit, total, finishedYear, a
     position: finished ? total : Math.min(status === 'leyendo' && already ? already.position : (existing?.position ?? 0), total),
     status,
     started_on: status === 'leyendo' && already ? already.startedOn : (existing?.started_on ?? (status === 'leyendo' ? today : null)),
-    finished_on: finished ? (finishedYear && finishedYear < Number(today.slice(0, 4)) ? `${finishedYear}-12-31` : today) : null,
+    finished_on: finished ? (year && year < Number(today.slice(0, 4)) ? `${year}-12-31` : today) : null,
     rating: existing?.rating ?? null,
     next_at: status === 'pendiente' ? (existing?.next_at ?? null) : null,
     created_at: existing?.created_at ?? stamp,
@@ -297,15 +320,43 @@ export function markNext(reading: Reading, next: boolean) {
   patch('readings', reading.id, { next_at: next ? nowIso() : null })
 }
 
-/** From the pile (or back from the shelf) onto the nightstand. */
-export function openBook(reading: Reading, already?: AlreadyStarted) {
-  patch('readings', reading.id, {
-    status: 'leyendo',
+/**
+ * From the pile (or back from the shelf) onto the nightstand. A finished book is read again from the start
+ * with a new bookmark: the finished reading stays as it was, on the shelf of the year it was read, with its
+ * evenings and its stars. Returns the reading that is now open.
+ */
+export function openBook(reading: Reading, already?: AlreadyStarted): Reading {
+  const today = isoDate(new Date())
+  if (reading.status === 'terminado') {
+    const stamp = nowIso()
+    const again: Reading = {
+      id: uid(),
+      user_id: reading.user_id,
+      book_id: reading.book_id,
+      unit: reading.unit,
+      total: reading.total,
+      position: already ? Math.min(reading.total, already.position) : 0,
+      status: 'leyendo',
+      started_on: already ? already.startedOn : today,
+      finished_on: null,
+      rating: null,
+      next_at: null,
+      created_at: stamp,
+      updated_at: stamp,
+      deleted_at: null,
+    }
+    save('readings', again)
+    return again
+  }
+  const changes = {
+    status: 'leyendo' as const,
     next_at: null,
-    started_on: already ? already.startedOn : (reading.started_on ?? isoDate(new Date())),
+    started_on: already ? already.startedOn : (reading.started_on ?? today),
     finished_on: null,
-    position: already ? Math.min(reading.total, already.position) : reading.status === 'terminado' ? 0 : reading.position,
-  })
+    position: already ? Math.min(reading.total, already.position) : reading.position,
+  }
+  patch('readings', reading.id, changes)
+  return { ...reading, ...changes }
 }
 
 /** Moves the bookmark without recording an evening: for corrections. */
@@ -313,7 +364,8 @@ export function moveBookmark(reading: Reading, position: number) {
   patch('readings', reading.id, { position: Math.max(0, Math.min(reading.total, position)) })
 }
 
-export function resizeReading(reading: Reading, unit: Unit, total: number) {
+export function resizeReading(reading: Reading, unit: Unit, wanted: number) {
+  const total = unit === 'porcentaje' ? 100 : totalWithin(wanted)
   const position = Math.round(fractionOf(reading.position, reading.total) * total)
   patch('readings', reading.id, { unit, total, position: Math.min(total, position) })
 }
@@ -325,13 +377,13 @@ export function finishReading(reading: Reading, rating: number | null, day?: str
     status: 'terminado',
     position: reading.total,
     finished_on: day ?? nightOf(new Date()),
-    rating,
+    rating: ratingOrNull(rating),
   })
   enqueue({ id: uid(), kind: 'notify', what: 'final', ref: reading.id })
 }
 
 export function rateReading(reading: Reading, rating: number | null) {
-  patch('readings', reading.id, { rating })
+  patch('readings', reading.id, { rating: ratingOrNull(rating) })
 }
 
 export function dropReading(reading: Reading) {
@@ -357,9 +409,15 @@ export function setStatus(reading: Reading, status: Status) {
   }
 }
 
-/** Puts a bookmark back exactly as it was, to undo a change of state. */
+/** Puts a bookmark back exactly as it was, to undo a change of state. A reread begun since then goes away. */
 export function restoreReading(before: Reading) {
-  const now = getDb().readings[before.id]
+  const db = getDb()
+  for (const later of Object.values(db.readings)) {
+    if (later.user_id === before.user_id && later.book_id === before.book_id && later.id !== before.id && !later.deleted_at && later.created_at > before.created_at) {
+      removeBookmark(later)
+    }
+  }
+  const now = db.readings[before.id]
   if (now) save('readings', { ...now, status: before.status, position: before.position, started_on: before.started_on, finished_on: before.finished_on, next_at: before.next_at ?? null })
 }
 
@@ -387,7 +445,7 @@ export interface NewSlip {
 
 export function leaveSlip({ book, kind, page, body, hidden = false }: NewSlip): Slip {
   const me = getMe()
-  const mine = Object.values(getDb().readings).find((r) => r.user_id === me && r.book_id === book.id && !r.deleted_at)
+  const mine = currentReading(getDb(), me, book.id)
   const total = mine?.total ?? book.pages ?? 0
   const stamp = nowIso()
   const slip: Slip = {
@@ -397,7 +455,7 @@ export function leaveSlip({ book, kind, page, body, hidden = false }: NewSlip): 
     kind,
     page,
     at: page != null && total > 0 ? fractionOf(page, total) : null,
-    body: body.trim().slice(0, 4000),
+    body: body.trim().slice(0, SLIP_MAX),
     seen_at: null,
     loved: false,
     hidden: hidden && page != null && total > 0,
@@ -411,7 +469,7 @@ export function leaveSlip({ book, kind, page, body, hidden = false }: NewSlip): 
 }
 
 export function editSlip(slip: Slip, body: string, hidden: boolean = !!slip.hidden) {
-  patch('slips', slip.id, { body: body.trim().slice(0, 4000), hidden: hidden && slip.at != null })
+  patch('slips', slip.id, { body: body.trim().slice(0, SLIP_MAX), hidden: hidden && slip.at != null })
 }
 
 export function removeSlip(slip: Slip) {

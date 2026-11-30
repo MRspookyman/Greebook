@@ -4,8 +4,8 @@ import { burnedMinutes, finishReading, openSlip, pauseCandle, resumeCandle, save
 import { fractionOf } from '@/lib/lock'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
-import { burnedMs, fmtProgress, isBurning, isPaused, live, minutesTonight, waxAfter } from '@/lib/model'
-import { capital, fmtMinutes, greeting, nightOf } from '@/lib/time'
+import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, live, minutesTonight, waxAfter } from '@/lib/model'
+import { capital, fmtMinutes, fmtSince, greeting, nightOf } from '@/lib/time'
 import type { Reading } from '@/lib/types'
 import { usePeople, useNow, useWink } from '@/session'
 import { useLivingWall } from '@/lib/ambience'
@@ -43,8 +43,9 @@ export function Evening() {
   const navigate = useNavigate()
   const back = useBack()
   const wink = useWink(partner?.name)
-  // «Apagar la vela» on the phone's notice lands here with the question already open.
-  const [asking, setAsking] = useState(() => new URLSearchParams(window.location.search).has('apagar'))
+  // «Apagar la vela» on the phone's notice lands here with the question already open; so does a candle left
+  // burning since who knows when: the first thing is to ask about it.
+  const [asking, setAsking] = useState(() => new URLSearchParams(window.location.search).has('apagar') || candleForgotten(me, Date.now()))
   const [writing, setWriting] = useState(false)
   const [farewell, setFarewell] = useState<Farewell | null>(null)
   /** The goodbye has been said and there are notes to hand over before leaving. */
@@ -58,7 +59,9 @@ export function Evening() {
   // Tonight's candle: what all of tonight's reading has left of it, not only this sitting.
   const sessions = useMemo(() => live(db.sessions), [db.sessions])
   const tonight = nightOf(new Date(now))
-  const burnedWax = waxAfter(minutesTonight(sessions, me, tonight, now))
+  const forgotten = candleForgotten(me, now)
+  // A forgotten candle has burned down to its stub, whatever tonight has read.
+  const burnedWax = forgotten ? 0 : waxAfter(minutesTonight(sessions, me, tonight, now))
   /** As it stood the last moment it burned: blown out, it stays exactly so while it smokes. */
   const lastWax = useRef(burnedWax)
   useEffect(() => {
@@ -75,7 +78,7 @@ export function Evening() {
   if (farewell && handing && partner) {
     const leaveNow = () => navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
     const notes = (farewell.found ?? []).map((id) => db.slips[id]).filter((slip) => slip && !slip.deleted_at)
-    const mine = live(db.readings).find((r) => r.book_id === farewell.bookId && r.user_id === me.id)
+    const mine = currentReading(db, me.id, farewell.bookId)
     return (
       <main role="alertdialog" aria-labelledby="found-title" className="night fixed inset-0 overflow-y-auto overscroll-contain px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 40px)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 28px)' }}>
         <div className="mx-auto flex max-w-xl flex-col gap-5">
@@ -110,6 +113,7 @@ export function Evening() {
   }
   // Blown out, the room stays as it was for a moment: same candles, same wall, the light going and the smoke rising.
   const out = farewell
+  // A candle with no book cannot be blown out here; the gate puts it out (see Gate in App).
   if (!out && (!me.candle_lit_at || !reading || reading.deleted_at || !book || book.deleted_at)) return <Navigate to="/" replace />
   const open = !out && reading && book && me.candle_lit_at ? { reading, book, litAt: me.candle_lit_at, burned: burnedMs(me, now) } : null
 
@@ -188,10 +192,13 @@ export function Evening() {
               <>
                 <h1 className="mt-5 text-[27px] leading-tight italic">{open.book.title}</h1>
                 <p className="quiet mt-2 text-[17px]" aria-live="polite">
-                  {`${capital(fmtProgress(open.reading))} · ${paused ? `en pausa · llevas ${fmtMinutes(open.burned / 60_000)}` : `leyendo ${fmtMinutes(open.burned / 60_000)}`}`}
+                  {forgotten
+                    ? `${capital(fmtProgress(open.reading))} · encendida ${fmtSince(open.litAt, now)}`
+                    : `${capital(fmtProgress(open.reading))} · ${paused ? `en pausa · llevas ${fmtMinutes(open.burned / 60_000)}` : `leyendo ${fmtMinutes(open.burned / 60_000)}`}`}
                 </p>
-                {paused && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
-                {!paused && partner && theirsLit && (
+                {forgotten && <p className="mt-4 text-[17px] text-flame-ink">¿Te dejaste la vela encendida? Apágala y apunta lo que leíste de verdad.</p>}
+                {!forgotten && paused && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
+                {!forgotten && !paused && partner && theirsLit && (
                   <p className="mt-4 text-[17px] text-flame-ink">{partner.name} también está leyendo. Toca su vela para un guiño.</p>
                 )}
               </>
@@ -230,19 +237,25 @@ export function Evening() {
         {writing && open && <WriteSlip book={open.book} mine={open.reading} partner={partner} onDone={() => setWriting(false)} />}
       </Sheet>
 
-      <Sheet open={asking && !out} onClose={() => setAsking(false)} title="¿Por dónde vas?" night>
-        {asking && open && <Snuff reading={open.reading} litAt={open.litAt} burned={open.burned} onDone={leave} />}
+      <Sheet open={asking && !out} onClose={() => setAsking(false)} title={forgotten ? '¿Te dejaste la vela encendida?' : '¿Por dónde vas?'} night>
+        {asking && open && <Snuff reading={open.reading} litAt={open.litAt} burned={open.burned} forgotten={forgotten} onDone={leave} />}
       </Sheet>
     </main>
   )
 }
 
-/** Blowing the candle out asks one thing: where the bookmark goes. The rest is already filled in. */
-function Snuff({ reading, litAt, burned, onDone }: { reading: Reading; litAt: string; burned: number; onDone: (farewell: Omit<Farewell, 'wax'>) => void }) {
+/**
+ * Blowing the candle out asks one thing: where the bookmark goes. The rest is already filled in, except for a
+ * forgotten candle: how long it burned says nothing of how long was read, so the minutes are left to you.
+ */
+function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading; litAt: string; burned: number; forgotten: boolean; onDone: (farewell: Omit<Farewell, 'wax'>) => void }) {
   const { db, me } = usePeople()
   const [position, setPosition] = useState(reading.position)
+  // Decided when the sheet opens, so it does not change under your fingers.
+  const [guessless] = useState(forgotten)
+  const [openedAt] = useState(Date.now)
   // The time read, without the pauses: what the candle actually burned.
-  const [minutes, setMinutes] = useState(() => burnedMinutes(litAt, new Date(litAt).getTime() + burned))
+  const [minutes, setMinutes] = useState<number | null>(() => (guessless ? null : burnedMinutes(litAt, new Date(litAt).getTime() + burned)))
   const [place, setPlace] = useState<string | null>(null)
   const percent = reading.unit === 'porcentaje'
 
@@ -279,10 +292,37 @@ function Snuff({ reading, litAt, burned, onDone }: { reading: Reading; litAt: st
         suffix={percent ? '% del libro' : `de ${reading.total} páginas`}
       />
 
-      <div className="flex items-start justify-between gap-3">
-        <span className="quiet pt-2.5">Has leído</span>
-        <MinutesField value={minutes} onChange={setMinutes} />
-      </div>
+      {guessless ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="quiet">¿Cuánto leíste?</span>
+            <label className="flex items-baseline gap-1.5 rounded-[14px] border-[1.5px] border-rule bg-surface px-3 py-1.5 focus-within:border-flame">
+              <span className="sr-only">Minutos leídos</span>
+              <input
+                className="w-[2.4em] bg-transparent text-center text-[21px] text-ink outline-none"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
+                placeholder="–"
+                value={minutes ?? ''}
+                onChange={(event) => {
+                  const digits = event.currentTarget.value.replace(/\D/g, '').slice(0, 3)
+                  setMinutes(digits && Number(digits) > 0 ? Number(digits) : null)
+                }}
+              />
+              <span className="quiet text-[16px]">min</span>
+            </label>
+          </div>
+          <p className="quiet text-[15px]">
+            {`La vela lleva encendida ${fmtSince(litAt, openedAt)}. Escribe los minutos que leíste; si no lo sabes, déjalo en blanco.`}
+          </p>
+        </div>
+      ) : (
+        <div className="flex items-start justify-between gap-3">
+          <span className="quiet pt-2.5">Has leído</span>
+          <MinutesField value={minutes ?? 1} onChange={setMinutes} />
+        </div>
+      )}
 
       <PlaceField value={place} onChange={setPlace} />
 

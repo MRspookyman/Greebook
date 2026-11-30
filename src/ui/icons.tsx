@@ -43,6 +43,9 @@ export const Heart = ({ filled, ...p }: P & { filled?: boolean }) => (
   </Icon>
 )
 export const Search = (p: P) => <Icon {...p}><circle cx="11" cy="11" r="6" /><path d="m19.5 19.5-4.2-4.2" /></Icon>
+export const Barcode = (p: P) => (
+  <Icon {...p}><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 8.5v7M11 8.5v7M13.5 8.5v7M16 8.5v7" /></Icon>
+)
 export const Lock = (p: P) => (
   <Icon {...p}><rect x="5.5" y="10.5" width="13" height="9" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></Icon>
 )

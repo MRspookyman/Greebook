@@ -1,4 +1,6 @@
 import type { NewBook } from '../actions'
+import { isbnOrNull, pagesOrNull, yearOrNull } from '../limits'
+import { isbnFrom } from './isbn'
 
 /** Book search: Google Books first (better for Spanish editions), Open Library when it fails or is empty. */
 
@@ -7,7 +9,9 @@ export interface Found extends NewBook {
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
-const count = (value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null)
+// Only page counts and years the server would take: anything else is left for whoever adds the book.
+const count = (value: unknown) => (typeof value === 'number' ? pagesOrNull(value) : null)
+const year = (value: unknown) => (typeof value === 'number' ? yearOrNull(value) : null)
 const https = (url: string) => url.replace(/^http:/, 'https:')
 
 interface GoogleVolume {
@@ -27,7 +31,8 @@ export function fromGoogle(payload: { items?: GoogleVolume[] }): Found[] {
     const info = item.volumeInfo
     const title = text(info?.title)
     if (!info || !title) return []
-    const year = Number.parseInt(info.publishedDate ?? '', 10)
+    // «2004», «2004-05-01», but also «19xx», «-0050» or «20201»: only a real year goes through.
+    const published = /^(\d{4})(?:-|$)/.exec(info.publishedDate ?? '')
     const cover = info.imageLinks?.thumbnail
     return [
       {
@@ -35,8 +40,8 @@ export function fromGoogle(payload: { items?: GoogleVolume[] }): Found[] {
         title,
         author: (info.authors ?? []).join(', '),
         pages: count(info.pageCount),
-        year: Number.isFinite(year) ? year : null,
-        isbn: info.industryIdentifiers?.find((i) => i.type === 'ISBN_13')?.identifier ?? null,
+        year: year(published ? Number(published[1]) : null),
+        isbn: isbnOrNull(info.industryIdentifiers?.find((i) => i.type === 'ISBN_13')?.identifier),
         cover_url: cover ? https(cover).replace(/&edge=curl\b/g, '') : null,
       },
     ]
@@ -63,7 +68,7 @@ export function fromOpenLibrary(payload: { docs?: OpenLibraryDoc[] }): Found[] {
         title,
         author: (doc.author_name ?? []).join(', '),
         pages: count(doc.number_of_pages_median),
-        year: count(doc.first_publish_year),
+        year: year(doc.first_publish_year),
         isbn: doc.isbn?.find((isbn) => /^97[89]\d{10}$/.test(isbn)) ?? null,
         cover_url: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg` : null,
       },
@@ -91,7 +96,14 @@ async function openLibrary(query: string, signal: AbortSignal): Promise<Found[]>
   return fromOpenLibrary(await response.json())
 }
 
+/** Typed or scanned, an ISBN is looked up as one (`isbn:` in both catalogues) and lends itself to what lacks it. */
 export async function searchBooks(query: string, signal: AbortSignal): Promise<Found[]> {
+  const isbn = isbnFrom(query)
+  const books = await catalogues(isbn ? `isbn:${isbn}` : query, signal)
+  return isbn ? books.map((book) => ({ ...book, isbn: book.isbn ?? isbn })) : books
+}
+
+async function catalogues(query: string, signal: AbortSignal): Promise<Found[]> {
   try {
     const books = await google(query, signal)
     if (books.length) return books
