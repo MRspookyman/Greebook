@@ -1,11 +1,11 @@
-// Packs the mock-ups into one page: node docs/visual/ideas/build.mjs <out.html>
+// Packs the mock-ups into one page: node docs/visual/ideas/build.mjs <out.html> [folder] [title]
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-const out = process.argv[2]
+const [out, folder = 'ideas', title = 'Seis ideas para Greenbook'] = process.argv.slice(2)
 if (!out) throw new Error('Falta la ruta del HTML de salida')
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -34,7 +34,7 @@ const result = await build({
     write: false,
     assetsInlineLimit: 10_000_000,
     cssCodeSplit: false,
-    rollupOptions: { input: fileURLToPath(new URL('./main.tsx', import.meta.url)), output: { format: 'iife' } },
+    rollupOptions: { input: fileURLToPath(new URL(`../${folder}/main.tsx`, import.meta.url)), output: { format: 'iife' } },
   },
 })
 const { output } = Array.isArray(result) ? result[0] : result
@@ -42,7 +42,7 @@ const js = output.filter((file) => file.type === 'chunk').map((file) => file.cod
 const css = output.filter((file) => file.fileName.endsWith('.css')).map((file) => String(file.source)).join('\n')
 if (!js || !css) throw new Error('Falta el código o los estilos')
 
-writeFileSync(out, `<title>Seis ideas para Greenbook</title>
+writeFileSync(out, `<title>${title}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>${css.replaceAll('</style', '<\\/style')}</style>
 <div id="root"></div>

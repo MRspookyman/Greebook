@@ -10,7 +10,7 @@ estáticos). Nada más.
 1. Supabase → **SQL Editor** → pega entero `supabase/migrations/0001_greenbook.sql` → **Run**. Después, igual,
    `supabase/migrations/0002_siguiente.sql`, `0003_notas_abiertas.sql`, `0004_notas_ocultas.sql`,
    `0005_portadas_con_foto.sql`, `0006_emparejar.sql`, `0007_vela_en_pausa.sql`,
-   `0008_notas_sin_marcapaginas.sql`, `0009_relecturas.sql` y `0010_habitacion_viva.sql`.
+   `0008_notas_sin_marcapaginas.sql`, `0009_relecturas.sql`, `0010_habitacion_viva.sql` y `0011_vaho_y_vela.sql`.
    - **Borra todos los datos anteriores** (libros, sesiones, citas…).
    - Conserva vuestras dos cuentas, los nombres, quién es pareja de quién y un color para cada uno.
 2. Ya está. Entráis con el mismo email y contraseña.
@@ -23,7 +23,7 @@ Limpieza opcional de lo que ya no se usa (no molesta si se queda):
 
 ### Si es un proyecto nuevo
 
-1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0010`).
+1. SQL Editor → pega y ejecuta, en orden, todos los archivos de `supabase/migrations/` (del `0001` al `0011`).
 2. Abre la app y pulsa **Es mi primera vez: crear una cuenta**. La otra persona hace lo mismo en su móvil.
    - Si en Authentication → Sign In / Providers → Email está activado «Confirm email», cada cuenta tiene que
      confirmar su correo antes de entrar. Para dos personas es más cómodo desactivarlo.
@@ -51,6 +51,10 @@ ventana. No borra nada. El orden recomendado es:
 Si la app se publica antes que la migración no se rompe nada: el cielo y los lomos gastados ya funcionan, y lo
 demás aparece cuando la migración esté puesta. Si alguna vez repites la `0004`, la `0008` o la `0009`, ejecuta después la
 `0010`: vuelve a dejar `slips_for_me()` como hace falta para las cosas entre páginas.
+
+La `0011` (después de la `0010`) es para escribir en el vaho de la ventana y para que la vela de los dos sepa
+cuándo ardieron las dos a la vez. Solo añade columnas. No hace falta volver a desplegar `avisar`. Sin ella, las
+estrellas fugaces funcionan y la vela de los dos se calcula de forma aproximada; el vaho aparece cuando esté puesta.
 
 ### El tiempo de la ventana
 

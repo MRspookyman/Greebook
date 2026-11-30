@@ -2,12 +2,14 @@ import {
   AUTHOR_MAX, NAME_MAX, SLIP_MAX, THING_WORDS_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
 } from './limits'
 import { canLeaveEmber, emberWaiting } from './ember'
+import { marksOf, serverHasGlass, toMark, withMark, type Point } from './glass'
 import { fractionOf } from './lock'
 import { currentReading, isLit, live, serverKnows } from './model'
 import { isCover } from './photo'
 import { enqueue, forgetRow, getDb, getMe, keep, patch, save } from './sync/store'
 import { isoDate, minutesBetween, nightOf, parseDay } from './time'
 import type { Book, City, Color, Reading, Session, Slip, SlipKind, Status, Thing, Unit } from './types'
+import { litSpans, pausedSpans, resumedSpans, spansSoFar, trimSpans } from './together'
 import { recentSky } from './weather'
 
 /** Everything the two of you can *do*. Each is a local write; the store takes care of the server. */
@@ -31,6 +33,20 @@ export function setAnniversary(day: string | null) {
   if (serverKnows(getDb().profiles[getMe()])) patch('profiles', getMe(), { anniversary: day })
 }
 
+/** Writes a stroke on the misted glass, over what I had already written tonight. */
+export function writeOnGlass(points: Point[]) {
+  const me = getDb().profiles[getMe()]
+  const now = new Date()
+  const mark = toMark(points, now)
+  if (serverHasGlass(me) && mark) patch('profiles', me.id, { glass: { marks: withMark(marksOf(me, now.getTime()), mark) } })
+}
+
+/** The glass mists over what I wrote. What the other wrote stays. */
+export function wipeGlass() {
+  const me = getDb().profiles[getMe()]
+  if (serverHasGlass(me)) patch('profiles', me.id, { glass: null })
+}
+
 // ── The candle ──
 
 export function lightCandle(reading: Reading) {
@@ -47,6 +63,7 @@ export function lightCandle(reading: Reading) {
     candle_reading_id: open.id,
     // A new flame starts burning; moving a lit one to another book leaves it as it was, paused or not.
     ...(already ? {} : { candle_paused_at: null }),
+    ...(!already && serverHasGlass(me) ? { candle_spans: litSpans(new Date()) } : {}),
     ...(ember ? { ember_caught_at: ember } : {}),
   })
   if (!already) enqueue({ id: uid(), kind: 'notify', what: 'vela', ref: me.id })
@@ -58,7 +75,8 @@ export function chooseCandle(reading: Reading) {
 }
 
 export function snuffCandle() {
-  patch('profiles', getMe(), { candle_lit_at: null, candle_paused_at: null })
+  const me = getDb().profiles[getMe()]
+  patch('profiles', getMe(), { candle_lit_at: null, candle_paused_at: null, ...(serverHasGlass(me) ? { candle_spans: null } : {}) })
 }
 
 /** Leaves the other an ember: if they read before the night is over, their candle catches from it. */
@@ -76,7 +94,10 @@ export function leaveEmber(): boolean {
 export function pauseCandle() {
   const me = getDb().profiles[getMe()]
   if (!me?.candle_lit_at || me.candle_paused_at) return
-  patch('profiles', me.id, { candle_paused_at: nowIso() })
+  patch('profiles', me.id, {
+    candle_paused_at: nowIso(),
+    ...(serverHasGlass(me) ? { candle_spans: pausedSpans(me.candle_spans, new Date()) } : {}),
+  })
 }
 
 /**
@@ -90,6 +111,7 @@ export function resumeCandle() {
   patch('profiles', me.id, {
     candle_lit_at: new Date(new Date(me.candle_lit_at).getTime() + Math.max(0, paused)).toISOString(),
     candle_paused_at: null,
+    ...(serverHasGlass(me) ? { candle_spans: resumedSpans(me.candle_spans, new Date()) } : {}),
   })
 }
 
@@ -131,6 +153,10 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
   const me = getDb().profiles[getMe()]
   // Only for tonight: the weather now says nothing of another night's.
   const sky = !past && nightOf(new Date(began)) === nightOf(now) && serverKnows(me) ? recentSky(me.city, now.getTime()) : null
+  // When its candle burned, for what you read at once. Without a candle, never; a candle nothing was kept about
+  // says nothing, and it is worked out from its hours.
+  const burned = startedAt && !past ? (me?.candle_lit_at ? spansSoFar(me, now.getTime()) : null) : []
+  const lit = serverHasGlass(me) && burned ? trimSpans(burned, minutesOrNull(minutes)) : null
   const session: Session = {
     id: uid(),
     reading_id: reading.id,
@@ -142,6 +168,7 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
     to_pos: position,
     place: placeOrNull(place),
     ...(sky ? { sky } : {}),
+    ...(lit ? { lit } : {}),
     created_at: stamp,
     updated_at: stamp,
     deleted_at: null,
@@ -190,6 +217,8 @@ export function editSession(session: Session, { position, minutes, place, day }:
     minutes: minutesOrNull(minutes),
     place: placeOrNull(place),
     ...(day && day !== session.day ? { day, started_at: eveningOf(day) } : {}),
+    // Put on another night, nobody knows when its candle burned; made shorter, neither did it burn for longer.
+    ...(session.lit ? { lit: day && day !== session.day ? [] : trimSpans(session.lit, minutesOrNull(minutes)) } : {}),
   })
   if (reading && day && reading.started_on && day < reading.started_on) patch('readings', reading.id, { started_on: day })
   if (reading && !later && reading.status === 'leyendo' && reading.position === session.to_pos && to !== session.to_pos) {

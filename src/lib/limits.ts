@@ -27,6 +27,10 @@ export const TICKET_DETAIL_MAX = 44
 /** A picture left between pages. */
 export const PHOTO_DATA_MAX = 120_000
 
+/** What is written on the glass, and when a candle burned, as JSON. The server measures them with more spaces. */
+const GLASS_JSON_MAX = 20_000
+const SPANS_JSON_MAX = 2_500
+
 const whole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value)
 const within = (value: unknown, min: number, max: number): value is number => whole(value) && value >= min && value <= max
 
@@ -63,6 +67,8 @@ export function refusal<T extends Table>(table: T, row: Row<T>): string | null {
   const optional = (key: string, min: number, max: number) => r[key] == null || within(r[key], min, max)
   switch (table) {
     case 'profiles':
+      if (r.glass != null && JSON.stringify(r.glass).length > GLASS_JSON_MAX) return 'glass'
+      if (r.candle_spans != null && JSON.stringify(r.candle_spans).length > SPANS_JSON_MAX) return 'candle_spans'
       return text(r.name, 1, NAME_MAX) ? null : 'name'
     case 'books': {
       if (!text(r.title, 1, TITLE_MAX)) return 'title'
@@ -83,6 +89,7 @@ export function refusal<T extends Table>(table: T, row: Row<T>): string | null {
       if (!optional('minutes', 1, MINUTES_MAX)) return 'minutes'
       if (!within(r.from_pos, 0, Number.MAX_SAFE_INTEGER) || !within(r.to_pos, r.from_pos as number, Number.MAX_SAFE_INTEGER)) return 'to_pos'
       if (typeof r.place === 'string' && r.place.length > PLACE_MAX) return 'place'
+      if (r.lit != null && (!Array.isArray(r.lit) || JSON.stringify(r.lit).length > SPANS_JSON_MAX)) return 'lit'
       return null
     case 'slips':
       if (r.page != null && !within(r.page, 0, Number.MAX_SAFE_INTEGER)) return 'page'

@@ -427,3 +427,142 @@
   90% { opacity: 1; transform: none; }
   100% { opacity: 0; transform: none; }
 }
+
+/* ── Vaho y estrellas fugaces ── */
+.window-glass[data-writable='true'] {
+  /* Only the glass itself takes the finger, not the branches beside it. */
+  clip-path: inset(4% 14% 2%);
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.misted {
+  max-width: 576px;
+  min-height: 100dvh;
+  margin: auto;
+  padding: calc(env(safe-area-inset-top) + 8px) 20px calc(env(safe-area-inset-bottom) + 24px);
+}
+/* The same window, brought closer: as large as fits, with its branches left out at the sides. */
+.misted-pane {
+  --pane: min(100vw, 430px, calc((100dvh - 336px) * 1.06));
+  position: relative;
+  height: calc(var(--pane) * 1.06);
+  min-height: 260px;
+  margin: 10px -20px 0;
+  overflow: hidden;
+}
+.misted-inside {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 50%;
+  width: calc(max(var(--pane), 245px) * 1.33);
+  aspect-ratio: 360 / 280;
+  translate: -50% 0;
+}
+.misted-inside .window-scene {
+  z-index: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── La vela de los dos ── */
+.wax-between {
+  position: absolute;
+  z-index: 1;
+  bottom: -4px;
+  left: 50%;
+  translate: -50% 0;
+}
+.sill .wax-between .candle {
+  width: 64px;
+}
+/* A drop of each wax falls, runs along the sill and joins the other's. */
+.wax-drop {
+  position: absolute;
+  z-index: 2;
+  bottom: 12px;
+  left: 50%;
+  width: 9px;
+  height: 7px;
+  margin-left: -4.5px;
+  border-radius: 60% 60% 50% 50%;
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.5);
+  opacity: 0;
+  animation: wax-join 5.2s ease-in infinite;
+  pointer-events: none;
+}
+.wax-drop--you {
+  --from: -46px;
+  background: var(--you);
+}
+.wax-drop--me {
+  --from: 46px;
+  background: var(--me);
+  animation-delay: 2.4s;
+}
+@keyframes wax-join {
+  0% { opacity: 0; transform: translate(var(--from), -46px) scale(0.7, 1.2); }
+  8% { opacity: 1; }
+  30% { transform: translate(var(--from), -3px) scale(1); }
+  58% { opacity: 1; transform: translate(0, -3px) scale(1.15, 0.7); }
+  68%, 100% { opacity: 0; transform: translate(0, -1px) scale(1.6, 0.3); }
+}
+.year-candles {
+  display: flex;
+  align-items: flex-end;
+  justify-content: safe space-around;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 16px 14px;
+}
+.year-candles li {
+  flex: none;
+  text-align: center;
+}
+/* The plank runs under the dishes, and the years are written below it. */
+.year-bay > .shelf-plank {
+  position: absolute !important;
+  z-index: 0;
+  right: 0;
+  bottom: 49px;
+  left: 0;
+}
+.year-candles a {
+  position: relative;
+  z-index: 1;
+}
+.year-candles a > span {
+  display: block;
+  margin-top: 4px;
+  font-size: 18px;
+}
+.our-candle {
+  --wick: #8d7a64;
+  min-height: 100dvh;
+}
+.our-candle-room {
+  display: flex;
+  min-height: 100dvh;
+  max-width: 576px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: auto;
+  padding: calc(env(safe-area-inset-top) + 8px) 20px calc(env(safe-area-inset-bottom) + 18px);
+  text-align: center;
+}
+.our-candle-wax {
+  display: grid;
+  width: 100%;
+  flex: 1;
+  place-items: end center;
+}
+.our-candle-wax .candle {
+  width: min(66vw, 280px, calc(46dvh * var(--wide)));
+  height: auto;
+}

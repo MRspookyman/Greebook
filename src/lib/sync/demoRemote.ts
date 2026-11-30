@@ -20,7 +20,8 @@ export const JAVIER = '00000000-0000-4000-8000-00000000000b'
 const person = (id: string, name: string, color: Profile['color'], partner_id: string): Profile => ({
   id, name, color, partner_id, timezone: 'Europe/Madrid', welcomed_at: null,
   candle_lit_at: null, candle_reading_id: null, candle_paused_at: null,
-  ember_left_at: null, ember_caught_at: null, city: null, anniversary: null, updated_at: new Date(0).toISOString(),
+  ember_left_at: null, ember_caught_at: null, city: null, anniversary: null,
+  glass: null, candle_spans: null, updated_at: new Date(0).toISOString(),
 })
 
 function fresh(): Db {
@@ -37,7 +38,7 @@ function read(): Db {
       // A rehearsal kept from before gets what has been added since, like a server after its migrations.
       const db = { ...emptyDb(), ...(JSON.parse(stored) as Db) }
       for (const [id, profile] of Object.entries(db.profiles)) {
-        db.profiles[id] = { ember_left_at: null, ember_caught_at: null, city: null, anniversary: null, ...profile }
+        db.profiles[id] = { ember_left_at: null, ember_caught_at: null, city: null, anniversary: null, glass: null, candle_spans: null, ...profile }
       }
       return db
     }

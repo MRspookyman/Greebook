@@ -1,0 +1,103 @@
+/* The page around the phone and what both rounds share come from ../ideas/mockup.css. Colours and type are the app's own. */
+
+.gb-screen > * { flex-shrink: 0; }
+
+/* ── El cristal ── */
+/* What is on the glass lets touches through to the window, unless it is being written on. */
+.g2-glass { pointer-events: none; }
+.g2-fog { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.g2-fog[data-live='true'] { pointer-events: auto; cursor: crosshair; touch-action: none; }
+/* Only the glass itself takes the finger, not the branches beside it. */
+.g2-fog[data-live='true'] { clip-path: inset(4% 14% 2%); }
+.g2-near { display: flex; flex-direction: column; gap: 10px; padding-bottom: 22px !important; }
+.g2-near .display { font-size: 31px; }
+.g2-pane { position: relative; height: 412px; margin-inline: -20px; overflow: hidden; }
+.g2-pane-inside { position: absolute; z-index: 0; top: 0; left: 50%; width: 518px; height: 390px; margin-left: -259px; isolation: isolate; }
+.g2-pane-inside .window-scene { z-index: 0; left: 0; width: 100%; height: 100%; }
+.g2-fate { min-height: 48px; text-align: center; font-size: 15.5px; }
+@container (max-width: 370px) {
+  .g2-pane { height: 340px; }
+  .g2-pane-inside { width: 430px; height: 334px; margin-left: -215px; }
+}
+
+/* ── El gato ── */
+.g2-cat-spot { position: absolute; z-index: 3; bottom: -3px; left: 50%; display: grid; min-width: 48px; min-height: 48px; place-items: end center; translate: -50% 0; border-radius: 16px; -webkit-tap-highlight-color: transparent; }
+/* Looking out, its tail hangs over the edge of the sill. */
+.g2-cat-spot--mirando { bottom: -25px; }
+.g2-cat { overflow: visible; filter: drop-shadow(0 3px 3px rgb(20 26 20 / 0.28)); }
+/* By night the candles draw a warm edge on it. */
+html.noche .g2-cat { filter: drop-shadow(0 -0.6px 0.5px rgb(255 216 148 / 0.75)) drop-shadow(0 3px 3px rgb(0 0 0 / 0.4)); }
+.g2-cat * { transform-box: fill-box; }
+.g2-breath { transform-origin: 50% 100%; animation: g2-breath 4.2s ease-in-out infinite; }
+.g2-ear { transform-origin: 50% 100%; animation: g2-ear 7s ease-in-out infinite; }
+.g2-eyes { transform-origin: center; animation: g2-blink 5.4s linear infinite; }
+.g2-gaze { transform-origin: 50% 90%; animation: g2-gaze 9s ease-in-out infinite; }
+.g2-tail-side { transform-origin: 0 100%; animation: g2-tail 3.6s ease-in-out infinite; }
+.g2-tail-down { transform-origin: 30% 0; animation: g2-tail 4.4s ease-in-out infinite; }
+.g2-cat[data-purring='true'] { animation: g2-purr 0.16s linear infinite; }
+.g2-purr { position: absolute; bottom: 100%; left: 50%; translate: -50% 0; color: var(--ink); font-size: 24px; animation: gb-rise 500ms var(--ease) both; }
+.g2-cushion { position: absolute; z-index: 1; bottom: -3px; left: 50%; translate: -50% 0; }
+@keyframes g2-breath { 50% { transform: scale(1.012, 1.045); } }
+@keyframes g2-ear { 0%, 88%, 100% { transform: none; } 91% { transform: rotate(-12deg); } 94% { transform: rotate(5deg); } }
+@keyframes g2-blink { 0%, 93%, 100% { transform: none; } 96% { transform: scaleY(0.08); } }
+@keyframes g2-gaze { 0%, 22%, 100% { transform: none; } 32%, 55% { transform: translateX(-2px) rotate(-7deg); } 68%, 88% { transform: translateX(2px) rotate(8deg); } }
+@keyframes g2-tail { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(9deg); } }
+@keyframes g2-purr { 50% { transform: translateY(0.6px); } }
+
+/* ── La vela de los dos ── */
+.sill .g2-between .candle { width: 64px; }
+.g2-between { position: absolute; z-index: 1; bottom: -4px; left: 50%; translate: -50% 0; }
+.g2-drop { position: absolute; z-index: 2; bottom: 12px; left: 50%; width: 9px; height: 7px; margin-left: -4.5px; border-radius: 60% 60% 50% 50%; box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.5); animation: g2-join 3.4s ease-in infinite both; }
+.g2-drop--you { --from: -48px; background: var(--you); }
+.g2-drop--me { --from: 48px; background: var(--me); animation-delay: 1.5s; }
+@keyframes g2-join {
+  0% { opacity: 0; transform: translate(var(--from), -46px) scale(0.7, 1.2); }
+  12% { opacity: 1; }
+  45% { transform: translate(var(--from), -3px) scale(1); }
+  85% { opacity: 1; transform: translate(0, -3px) scale(1.15, 0.7); }
+  100% { opacity: 0; transform: translate(0, -1px) scale(1.6, 0.3); }
+}
+.g2-year { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 44px !important; padding-bottom: 22px !important; text-align: center; }
+.g2-big { display: grid; min-height: 366px; flex: 1 0 auto; place-items: center; }
+/* What has not grown yet is empty: the candle is brought closer instead. */
+.g2-big--growing .candle { margin-top: -134px; }
+.g2-bay { padding-top: 12px !important; }
+.g2-labels { display: grid; grid-template-columns: repeat(3, 1fr); padding: 16px 12px 0; text-align: center; font-size: 19px; }
+.g2-labels small { display: block; color: var(--muted); font-size: 14px; }
+
+/* ── Abrir por cualquier página ── */
+.g2-table { display: flex; flex-direction: column; gap: 12px; }
+.g2-card { display: flex; align-items: center; gap: 18px; padding: 16px; }
+.g2-still { display: block; width: 100%; border-radius: 20px; }
+.g2-still .reading-still-life { margin-block: 14px 0; }
+.g2-random { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 18px !important; text-align: center; }
+.g2-volume { position: relative; width: 236px; height: 354px; margin: 26px auto auto; perspective: 2600px; }
+.g2-page, .g2-leaf { position: absolute; border-radius: 2px 6px 6px 2px; background: linear-gradient(90deg, rgb(70 50 20 / 0.24), transparent 24px), #f3ead2; color: #2b2a22; }
+.g2-page { inset: 4px 4px 4px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 20px 16px 20px 26px; box-shadow: 6px 8px 22px -10px #000, 2px 0 0 #d8ccaa, 4px 0 0 #efe5c9; }
+.g2-page > * { animation: gb-fade 600ms var(--ease) 1500ms both; }
+.g2-page .keepsake-flower { background: transparent; box-shadow: none; padding: 0; }
+.g2-page > .hand { font-size: 29px; }
+.g2-sign { color: #625c46; font-size: 14.5px; font-style: italic; }
+.g2-leaf { inset: 5px 6px 5px 2px; z-index: calc(6 - var(--i)); box-shadow: 0 0 2px rgb(60 45 15 / 0.4); transform-origin: 0 50%; backface-visibility: hidden; animation: g2-turn 620ms ease-in-out calc(620ms + var(--i) * 130ms) both; }
+.g2-cover { position: absolute; z-index: 8; inset: 0; transform-origin: 0 50%; backface-visibility: hidden; animation: g2-turn 800ms ease-in-out 320ms both; }
+@keyframes g2-turn { to { transform: rotateY(-172deg); visibility: hidden; } }
+
+/* ── El cajón ── */
+.g2-desk { display: flex; flex-direction: column; overflow: hidden; padding: 18px 0 0 !important; }
+.g2-desk > .g2-desk-top { min-height: 0; flex: 1 1 0; overflow: hidden; padding-inline: 20px; }
+.g2-desk-top .g2-card { margin-top: 18px; }
+.g2-furniture { position: relative; background: linear-gradient(var(--wood-edge), color-mix(in srgb, var(--wood-edge), #000 22%)); padding-bottom: 100px; }
+.g2-tabletop { position: relative; z-index: 3; display: block; height: 15px; margin-inline: 0; background: linear-gradient(color-mix(in srgb, var(--wood), #fff3d2 22%), var(--wood-edge)); box-shadow: 0 5px 9px -3px rgb(0 0 0 / 0.5); }
+.g2-inside { position: relative; overflow: hidden; margin-inline: 22px; background: repeating-linear-gradient(92deg, rgb(70 42 18 / 0.1) 0 2px, transparent 2px 11px), #c9a97a; box-shadow: inset 9px 0 12px -8px rgb(40 22 8 / 0.8), inset -9px 0 12px -8px rgb(40 22 8 / 0.8), inset 0 22px 22px -12px rgb(40 22 8 / 0.75); transition: height 620ms var(--ease); }
+/* What is inside comes out with the front of the drawer, not from under the table. */
+.g2-things { position: absolute; right: 0; bottom: 0; left: 0; height: 330px; }
+.g2-loose { position: absolute; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.g2-loose:active { z-index: 4; cursor: grabbing; }
+.g2-loose img { pointer-events: none; }
+.g2-things[data-order='libro'] { overflow-y: auto; padding: 22px 14px 12px; color: #33200f; }
+.g2-things h3 { font-size: 18px; font-style: italic; }
+.g2-things section > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0 16px; }
+.g2-front { position: relative; display: flex; width: calc(100% - 28px); height: 96px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin-inline: 14px; border-radius: 3px; background: repeating-linear-gradient(1deg, rgb(60 34 12 / 0.07) 0 1px, transparent 1px 7px), linear-gradient(color-mix(in srgb, var(--wood), #fff3d2 14%), var(--wood)); box-shadow: 0 8px 14px -7px rgb(0 0 0 / 0.7), inset 0 0 0 1px rgb(255 238 200 / 0.18), inset 0 0 0 9px rgb(60 34 12 / 0.1); color: #fff6e0; text-shadow: 0 1px 2px rgb(30 15 4 / 0.95); font-size: 15px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.g2-front i { width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff1c1, var(--brass) 45%, #6d5323); box-shadow: 0 4px 5px rgb(30 15 4 / 0.55); }
+.g2-detail { position: absolute; z-index: 50; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; text-align: center; }
+.g2-detail-close { position: absolute; top: 14px; right: 14px; }

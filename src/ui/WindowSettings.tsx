@@ -35,7 +35,7 @@ export function WindowSettings() {
   return (
     <section id="ventana" className="mt-10 scroll-mt-6 border-t border-rule pt-6">
       <h2 className="title">La ventana</h2>
-      <p className="quiet mt-2 text-[16px]">Detrás de las velas se ve el tiempo que hace de verdad en tu ciudad. Cada noche recuerda también el suyo.</p>
+      <p className="quiet mt-2 text-[16px]">Detrás de las velas se ve el tiempo que hace de verdad en tu ciudad. Si llueve o hace frío, el cristal se empaña{partner && ` y podéis escribir en él`}. Cada noche recuerda también su tiempo.</p>
       {me.city && (
         <p className="mt-4 flex flex-wrap items-center gap-x-4">
           <span className="text-[19px]">{me.city.name}</span>
@@ -103,7 +103,7 @@ export function WindowSettings() {
             value={me.anniversary ?? partner.anniversary ?? ''}
             onChange={(event) => setAnniversary(event.currentTarget.value || null)}
           />
-          <p className="quiet mt-2 text-[16px]">{theirs ? `La fecha la ha puesto ${partner.name}. ` : ''}Cada año, ese día, fíjate en la ventana.</p>
+          <p className="quiet mt-2 text-[16px]">{theirs ? `La fecha la ha puesto ${partner.name}. ` : ''}Cada año, ese día, fíjate en la ventana. También arderá la vela de los dos.</p>
         </div>
       )}
     </section>

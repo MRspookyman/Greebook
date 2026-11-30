@@ -15,6 +15,18 @@ export interface SkyNote {
   temp: number
 }
 
+/** One stroke on the misted glass: when, and its points one after another (x, y, x, y…), in half units. */
+export interface GlassMark {
+  at: string
+  points: number[]
+}
+
+/** When the candle that is lit now has burned: since when it burns, and the stretches before each pause, in seconds. */
+export interface CandleSpans {
+  from: string
+  done: Array<[from: number, to: number]>
+}
+
 export interface Profile {
   id: string
   name: string
@@ -36,6 +48,10 @@ export interface Profile {
   city?: City | null
   /** Your anniversary, 'yyyy-mm-dd'. Either of you can write it. */
   anniversary?: string | null
+  // And these, once it has migration 0011: see `serverHasGlass` in glass.ts.
+  /** What I have written on the glass. It is only good for that night. */
+  glass?: { marks: GlassMark[] } | null
+  candle_spans?: CandleSpans | null
   updated_at: string
 }
 
@@ -89,6 +105,8 @@ export interface Session {
   place: string | null
   /** The weather in my city when the evening ended, if it was known. */
   sky?: SkyNote | null
+  /** When its candle really burned, in seconds. Empty without a candle; missing in evenings from before. */
+  lit?: Array<[from: number, to: number]> | null
   created_at: string
   updated_at: string
   deleted_at: string | null

@@ -1,11 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ARCH, GLASS_H as H, GLASS_W as W, type Point, type ShownMark } from '@/lib/glass'
 import { eveningOf, moonPhase, SKY_H, SKY_W, type Star } from '@/lib/sky'
 import type { Season, Weather } from '@/lib/weather'
+import { Fog, Meteors } from './Glass'
 
-/** Everything is drawn in this box; the arch of glass sits in its middle. */
-const W = 360
-const H = 280
-const ARCH = 'M54 274V150a126 126 0 0 1 252 0v124Z'
 const MOON_X = 229
 const MOON_Y = 67
 
@@ -383,15 +381,22 @@ interface Props {
   stars: Star[]
   /** The wall and the window move on this phone. */
   living: boolean
-  label: string
-  onOpen: () => void
+  /** Shooting stars cross it now and then. */
+  falling?: boolean
+  /** It is misted over, with this written on it. */
+  marks?: ShownMark[] | null
+  /** Writing on it. */
+  onStroke?: (points: Point[]) => void
+  label?: string
+  /** Touched as a whole, when it isn't for writing. */
+  onOpen?: () => void
 }
 
 const SHOWN = 40
 const VEIL: Record<Weather, number> = { despejado: 1, viento: 1, nubes: 0.55, nieve: 0.4, niebla: 0.22, lluvia: 0.22, tormenta: 0.22 }
 
 /** The window behind the candles: the real weather, the season, tonight's moon, and the stars of your nights. */
-export function WindowScene({ tonight, weather, season, south, anniversary, stars, living, label, onOpen }: Props) {
+export function WindowScene({ tonight, weather, season, south, anniversary, stars, living, falling = false, marks, onStroke, label, onOpen }: Props) {
   const id = useId()
   const night = useMedia('(prefers-color-scheme: dark)')
   const still = useMedia('(prefers-reduced-motion: reduce)') || !living
@@ -431,6 +436,7 @@ export function WindowScene({ tonight, weather, season, south, anniversary, star
         </g>
       </svg>
       <Outside weather={weather ?? 'despejado'} season={season} night={night} anniversary={anniversary} still={still} />
+      {falling && <Meteors night={night} still={still} />}
       <svg className="window-art" viewBox={`0 0 ${W} ${H}`} fill="none" aria-hidden>
         <defs>
           <radialGradient id={`${id}light`}>
@@ -444,7 +450,8 @@ export function WindowScene({ tonight, weather, season, south, anniversary, star
         <path d="M42 275V150a138 138 0 0 1 276 0v125" stroke="var(--room-arch-line)" strokeWidth=".6" opacity=".65" />
         <Branches season={season} />
       </svg>
-      <button type="button" className="window-open" aria-label={label} onClick={onOpen} />
+      {marks && <Fog marks={marks} night={night} onStroke={onStroke} />}
+      {onOpen && <button type="button" className="window-open" aria-label={label} onClick={onOpen} />}
     </div>
   )
 }

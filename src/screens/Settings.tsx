@@ -138,7 +138,7 @@ export function Settings() {
           <input type="checkbox" className="mt-1 h-5 w-5 flex-none accent-[var(--primary)]" checked={livingWall} onChange={(event) => setLivingWall(event.currentTarget.checked)} />
           <span>
             Pared y ventana vivas
-            <span className="quiet block text-[16px]">En la velada, la luz de la vela se dibuja en la pared y unas polillas la rondan; en la ventana, la lluvia cae y las hojas vuelan. Si notas que gasta batería, quítalo en este móvil.</span>
+            <span className="quiet block text-[16px]">En la velada, la luz de la vela se dibuja en la pared y unas polillas la rondan; en la ventana, cae la lluvia, vuelan las hojas y, algunas noches, pasan estrellas fugaces. Si notas que gasta batería, quítalo en este móvil.</span>
           </span>
         </label>
       </section>

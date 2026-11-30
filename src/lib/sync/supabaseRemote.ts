@@ -138,6 +138,8 @@ export function create(): Remote {
                   anniversary: p.anniversary ?? null,
                 }
               : {}),
+            // The same, for migration 0011.
+            ...('glass' in p ? { glass: p.glass ?? null, candle_spans: p.candle_spans ?? null } : {}),
           })
           .eq('id', p.id)
         if (error) throw failure(error, status)

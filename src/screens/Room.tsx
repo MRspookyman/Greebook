@@ -8,13 +8,16 @@ import {
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
 import { useLivingWall } from '@/lib/ambience'
 import { emberCaught, emberWaiting } from '@/lib/ember'
+import { marksOf, mists, serverHasGlass, shownMarks } from '@/lib/glass'
 import { knowsTheGesture, litOnce } from '@/lib/learned'
 import { markNoticed, useNoticed } from '@/lib/noticed'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { reviewsOf, waitingFor } from '@/lib/slips'
+import { showerNow } from '@/lib/showers'
 import { skyFor } from '@/lib/sky'
 import { useSyncStatus } from '@/lib/sync/store'
 import { isAnniversary, nowLine, seasonOf, useWeather, weatherOf } from '@/lib/weather'
+import { anniversaryCandle, togetherNow, togetherTimes, yearCandles } from '@/lib/together'
 import { wearOfAll } from '@/lib/wear'
 import { capital, fmtDay, fmtMinutes, fmtToday, nightOf, parseDay } from '@/lib/time'
 import type { Book, Profile } from '@/lib/types'
@@ -25,6 +28,7 @@ import { Cover, Lying } from '@/ui/Book'
 import { Candle } from '@/ui/Candle'
 import { EmberDish } from '@/ui/EmberDish'
 import { ReadingStillLife } from '@/ui/RoomArt'
+import { heightOf, SharedCandle, waxesOf } from '@/ui/SharedCandle'
 import { WindowScene } from '@/ui/WindowScene'
 import { Chevron, Flame, Paper, Plus, Spines, Search, More } from '@/ui/icons'
 import { PendingBooks, ShelfCabinet, ShelfViewSwitch } from '@/ui/Library'
@@ -81,6 +85,22 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   )
   const outside = useWeather(section === 'velas' ? me.city : null)
   const living = useLivingWall()
+  const weather = outside && weatherOf(outside.code, outside.wind)
+  const shower = showerNow(tonight, me.city, weather, now)
+  // Rain and cold mist the glass over; so does anything either of you has written, whatever the weather here.
+  const written = useMemo(() => shownMarks([partner, me], now), [partner, me, now])
+  const misted = !!partner && serverHasGlass(me) && (mists(outside) || written.length > 0)
+  const theyWrote = misted && marksOf(partner, now).length > 0
+
+  // The candles made of both waxes, one a year. They are on the shelf, and one burns on your anniversary.
+  const anniversary = !!partner && (isAnniversary(me.anniversary, tonight) || isAnniversary(partner.anniversary, tonight))
+  const candles = useMemo(
+    () => (partnerId && (section === 'estanteria' || anniversary) ? yearCandles(togetherTimes(sessions, me.id, partnerId), Number(tonight.slice(0, 4))) : []),
+    [partnerId, section, anniversary, sessions, me.id, tonight],
+  )
+  const burning = anniversary ? anniversaryCandle(candles) : null
+  /** They all stand at the same scale, with only the height the tallest needs. */
+  const candleRoom = Math.max(64, ...candles.map(({ year, veins, done }) => heightOf(veins.length, { done, lit: year === burning?.year })))
 
   // An ember left for tonight stands between the candles until it is caught.
   const emberForMe = emberWaiting(me, partner, now)
@@ -144,6 +164,8 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   else line = nights ?? 'Las dos velas esperan.'
   /** Both reading: their candle takes a wink. */
   const canWink = mineLit && !mineForgotten && theirsReading
+  /** Both burning: how long without a break, as their wax runs together. */
+  const joining = canWink && !catching ? togetherNow(me, partner, now) : null
 
   const wink = useWink(partner?.name)
   const memory = useMemo(
@@ -297,14 +319,16 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
         <div className="room-candle-stage">
         <WindowScene
           tonight={tonight}
-          weather={outside && weatherOf(outside.code, outside.wind)}
+          weather={weather}
           season={seasonOf(parseDay(tonight), me.city?.lat)}
           south={(me.city?.lat ?? 1) < 0}
-          anniversary={!!partner && (isAnniversary(me.anniversary, tonight) || isAnniversary(partner.anniversary, tonight))}
+          anniversary={anniversary}
           stars={stars}
           living={living}
-          label={`${outside ? `${nowLine(outside)}. ` : ''}Abrir el cielo de ${partner ? 'vuestras' : 'tus'} noches`}
-          onOpen={() => navigate('/cielo')}
+          falling={!!shower}
+          marks={misted ? written : null}
+          label={`${outside ? `${nowLine(outside)}. ` : ''}${misted ? 'Acercarte al cristal empañado' : `Abrir el cielo de ${partner ? 'vuestras' : 'tus'} noches`}`}
+          onOpen={() => navigate(misted ? '/cristal' : '/cielo')}
         />
         <div className="room-candles relative flex items-end justify-center">
           {partner && (
@@ -327,6 +351,15 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               <EmberDish />
               <span className="sr-only">{emberForThem ? 'La lumbre que has dejado' : 'La lumbre que te ha dejado'}</span>
             </span>
+          )}
+          {joining !== null && partner && (
+            <>
+              <span className="wax-between">
+                <SharedCandle veins={[]} waxes={waxesOf(me, partner)} size={64} />
+              </span>
+              <i className="wax-drop wax-drop--you" aria-hidden />
+              <i className="wax-drop wax-drop--me" aria-hidden />
+            </>
           )}
           <div className="flex w-[calc(var(--candle)+36px)] justify-center">
             <MyCandle me={me} catching={catching} lit={mineOpen} flame={mineLit && catching !== 'spark'} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
@@ -375,6 +408,17 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
         <p className="room-candle-message relative mx-auto mt-6 max-w-[19em] text-center text-[21px] leading-snug" aria-live="polite">
           {line}
         </p>
+        {joining !== null && (
+          <p className="quiet relative mt-1.5 text-center text-[15.5px]">
+            Vuestra cera se está juntando.{joining > 0 && ` Lleváis ${fmtMinutes(joining)} a la vez.`}
+          </p>
+        )}
+        {shower && <p className="relative mt-1.5 text-center text-[16.5px] text-flame-ink">Esta noche caen las {shower}.</p>}
+        {misted && (
+          <p className={`relative mt-1.5 text-center text-[16px] ${theyWrote ? 'text-flame-ink' : 'quiet'}`}>
+            {theyWrote ? `${partner.name} ha escrito en el cristal.` : 'El cristal está empañado.'} Acércate.
+          </p>
+        )}
         {nights && week && (
           <button type="button" className="eyebrow relative mx-auto mt-3 flex min-h-11 items-center gap-1.5 px-3" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
             {line === nights ? 'Esta semana' : nights}
@@ -452,7 +496,12 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       )}
 
       {/* ── Lo que vuelve ── */}
-      {memory && partner ? (
+      {burning ? (
+        <Link to={`/vela/${burning.year}`} className="rise mt-9 block text-center" style={{ '--i': 3 } as CSSProperties}>
+          <span className="eyebrow block">Vuestro aniversario</span>
+          <span className="mt-1 block text-[22px] italic underline decoration-rule underline-offset-[6px]">Hoy arde la vela de los dos</span>
+        </Link>
+      ) : memory && partner ? (
         <Link to={`/libro/${memory.book.id}`} className="rise mt-9 block text-center" style={{ '--i': 3 } as CSSProperties}>
           <span className="eyebrow block">{memoryLine(memory, partner.name)}</span>
           <span className="mt-1 block text-[22px] italic underline decoration-rule underline-offset-[6px]">{memory.book.title}</span>
@@ -637,6 +686,29 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
                 <Plank />
               </>}
             </Fold>
+          </div>
+        )}
+        {partner && hasLibrary && !searching && whose === 'todos' && (
+          <div className="mt-7">
+            <ShelfCabinet id="estanteria:velas" title="Vuestras velas" summary="Una por año, con la cera de los ratos leyendo a la vez" open={false} archive>
+              <div className="shelf-bay year-bay">
+                <ul className="year-candles no-scrollbar">
+                  {candles.map((candle) => (
+                    <li key={candle.year}>
+                      <Link
+                        to={`/vela/${candle.year}`}
+                        className="pressable block"
+                        aria-label={`La vela de ${candle.year}: ${candle.veins.length === 1 ? 'un rato' : `${candle.veins.length} ratos`} leyendo a la vez`}
+                      >
+                        <SharedCandle veins={candle.veins} waxes={waxesOf(me, partner)} done={candle.done} lit={candle.year === burning?.year} room={candleRoom} size={96} />
+                        <span aria-hidden>{candle.year}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Plank />
+              </div>
+            </ShelfCabinet>
           </div>
         )}
         {hasLibrary && <p className="shelf-footnote"><span aria-hidden>✧</span> Cada lomo, un lugar al que volver.</p>}

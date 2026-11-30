@@ -290,6 +290,42 @@ do $$ begin
 end $$;
 commit;
 
+-- ── El vaho y la vela de los dos (0011) ──
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'laura', true);
+update profiles set glass = '{"marks":[{"at":"2026-11-30T20:00:00Z","points":[100,100,120,140]}]}',
+  candle_spans = '{"from":"2026-11-30T20:00:00Z","done":[[1,2]]}' where id = auth.uid();
+insert into sessions (id, reading_id, day, from_pos, to_pos, lit)
+  values ('30000000-0000-0000-0000-0000000000ab', '20000000-0000-0000-0000-00000000000a', '2026-11-13', 0, 1, '[[1763000000,1763001800]]');
+do $$ begin
+  assert pg_temp.fails($q$update profiles set glass = '[]' where id = auth.uid()$q$), 'lo escrito en el cristal tiene su forma';
+  assert pg_temp.fails($q$update profiles set glass = jsonb_build_object('marks', repeat('x', 24000)) where id = auth.uid()$q$),
+    'y no crece sin límite';
+  assert pg_temp.fails($q$update sessions set lit = '{}' where id = '30000000-0000-0000-0000-0000000000ab'$q$), 'los tramos son una lista';
+end $$;
+commit;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'javier', true);
+update profiles set glass = null where id <> auth.uid();
+do $$ begin
+  assert (select glass -> 'marks' -> 0 -> 'points' ->> 0 = '100' from profiles where id <> auth.uid()),
+    've lo que ha escrito su pareja, y no puede borrárselo';
+  assert (select lit -> 0 ->> 1 = '1763001800' from sessions where id = '30000000-0000-0000-0000-0000000000ab'),
+    'y cuándo ardió su vela';
+end $$;
+commit;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'intruso', true);
+do $$ begin
+  assert (select count(*) from profiles where glass is not null) = 0, 'la tercera cuenta no ve el cristal';
+end $$;
+commit;
+
 -- ── Emparejarse desde la app ──
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000000d', 'nuevo.lector@example.com'),
