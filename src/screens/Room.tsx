@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { Link, useNavigate } from 'react-router'
 import { chooseCandle, lightCandle } from '@/lib/actions'
 import {
-  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isPaused, matchesText, sortViews, live, nightstand, pile, progressOf, shelves, standGroups,
+  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isPaused, matchesText, pausedOvernight, sortViews, live, nightstand, pile, burnedMs, progressOf, shelves, standGroups,
   minutesTonight, waxAfter, type BookView, type ShelfOrder, type Whose,
 } from '@/lib/model'
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
 import { useLivingWall } from '@/lib/ambience'
 import { emberCaught, emberWaiting } from '@/lib/ember'
 import { marksOf, mists, serverHasGlass, shownMarks } from '@/lib/glass'
+import { useKept } from '@/lib/kept'
 import { knowsTheGesture, litOnce } from '@/lib/learned'
 import { markNoticed, useNoticed } from '@/lib/noticed'
 import { askForCandleNotice } from '@/lib/ongoing'
@@ -19,7 +20,7 @@ import { useSyncStatus } from '@/lib/sync/store'
 import { isAnniversary, nowLine, seasonOf, useWeather, weatherOf } from '@/lib/weather'
 import { anniversaryCandle, togetherNow, togetherTimes, yearCandles } from '@/lib/together'
 import { wearOfAll } from '@/lib/wear'
-import { capital, fmtDay, fmtMinutes, fmtToday, nightOf, parseDay } from '@/lib/time'
+import { capital, fmtDay, fmtMinutes, fmtToday, nightOf, parseDay, whichNight } from '@/lib/time'
 import type { Book, Profile } from '@/lib/types'
 import { letterYears } from '@/lib/letter'
 import { memoryFor, memoryLine } from '@/lib/memory'
@@ -41,6 +42,15 @@ import { toast } from '@/ui/toast'
 import { useHold } from '@/ui/useHold'
 import { Wax, type Person } from '@/ui/Who'
 
+/** How the shelf is looked through. */
+interface ShelfFilters {
+  whose: Whose
+  /** Title or author. */
+  text: string
+  order: ShelfOrder
+}
+const ALL_SHELF: ShelfFilters = { whose: 'todos', text: '', order: 'fecha' }
+
 /** The whole app is this room: the sill with your two candles, the nightstand, and the shelf below. */
 export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' }) {
   const { db, me, partner } = usePeople()
@@ -56,13 +66,15 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   // «Lit» is an open evening, burning or paused; «burning» is a flame you can see.
   const mineOpen = isLit(me, now)
   const minePaused = isPaused(me, now)
-  const theirsPaused = isPaused(partner, now)
+  const theirsPaused = isPaused(partner, now) && !pausedOvernight(partner, now)
   const mineLit = isBurning(me, now)
   const theirsLit = isBurning(partner, now)
   // A candle left burning (for hours, or since another night) is not someone reading; nor is one whose book is gone.
   const mineForgotten = candleForgotten(me, now)
   const theirsForgotten = candleForgotten(partner, now)
   const tonight = nightOf(new Date(now))
+  /** Paused since another night, and still to be saved in it: which one. */
+  const overnight = pausedOvernight(me, now) ? nightOf(new Date(me.candle_lit_at!)) : null
   const theirNights = useMemo(() => (partner ? nightsOf(sessions, partner.id) : new Set<string>()), [sessions, partner])
   const shared = useMemo(() => sharedNights(nightsOf(sessions, me.id), theirNights), [sessions, me.id, theirNights])
   const nights = partner ? nightsLine(shared, tonight) : null
@@ -155,6 +167,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       </>
     )
   } else if (mineForgotten) line = 'Tu vela lleva mucho rato encendida. Tócala para apagarla.'
+  else if (overnight) line = `Tu velada ${whichNight(overnight, tonight)} se quedó en pausa. Toca tu vela para guardarla.`
   else if (minePaused) line = 'Tu velada está en pausa. Toca tu vela para volver.'
   else if (mineLit) line = partner ? `Tu vela está encendida. ${partner.name} la ve.` : 'Tu vela está encendida.'
   else if (theirsLit && partner) line = `${partner.name} tiene la vela encendida desde hace rato.`
@@ -182,7 +195,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const noticed = useNoticed(me.id)
   // Notes of theirs I can read and whose notice I haven't tapped yet. Tapped once, it is not said again.
   const waiting = useMemo(() => waitingFor(db, me.id).filter((thing) => !noticed.has(thing.slip.id)), [db, me.id, noticed])
-  const [whose, setWhose] = useState<Whose>('todos')
+  const [filters, setFilters] = useKept('estanteria', ALL_SHELF)
+  const { whose, text, order } = filters
+  const filter = (changes: Partial<ShelfFilters>) => setFilters((now) => ({ ...now, ...changes }))
   /** The last seven nights, shown on asking. */
   const [showWeek, setShowWeek] = useState(false)
   /** Choosing which open book the candle is for. */
@@ -197,8 +212,6 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   }))
   const allPending = pile(views)
   const allYears = shelves(views)
-  const [text, setText] = useState('')
-  const [order, setOrder] = useState<ShelfOrder>('fecha')
   const searching = text.trim() !== ''
   const pending = allPending.filter((view) => heldBy(view, whose, 'pendiente') && matchesText(view, text))
   const finished = (view: BookView) => heldBy(view, whose, 'terminado') && matchesText(view, text)
@@ -211,6 +224,10 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   /** Moves the candle to another open book: at once if it is burning, for next time if it isn't. */
   const moveCandle = (view: BookView) => {
     if (!view.mine) return
+    if (overnight) {
+      toast(`Antes, guarda tu velada ${whichNight(overnight, tonight)}`, { label: 'Abrirla', run: () => navigate('/velada') })
+      return
+    }
     if (mineOpen) lightCandle(view.mine)
     else chooseCandle(view.mine)
     toast('Tu vela es ahora para este libro')
@@ -365,7 +382,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             </>
           )}
           <div className="flex w-[calc(var(--candle)+36px)] justify-center">
-            <MyCandle me={me} catching={catching} lit={mineOpen} flame={mineLit && catching !== 'spark'} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
+            <MyCandle me={me} catching={catching} lit={mineOpen} flame={mineLit && catching !== 'spark'} paused={minePaused} wax={mineForgotten ? 0 : waxAfter(overnight ? burnedMs(me, now) / 60_000 : myMinutes)} lean={theirsLit && partner ? -1 : 0} ready={!!chosen} onHold={showHold} onLight={light} onOpen={() => navigate('/velada')} />
           </div>
         </div>
         <Plank />
@@ -387,7 +404,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
           )}
           <div className="w-[calc(var(--candle)+36px)]">
             <p className="text-[18px] font-medium">Tú</p>
-            {minePaused ? (
+            {overnight ? (
+              <p className="quiet text-[15px] whitespace-nowrap">velada sin guardar</p>
+            ) : minePaused ? (
               <p className="quiet text-[15px] whitespace-nowrap">en pausa · {fmtMinutes(myMinutes)} hoy</p>
             ) : mineForgotten ? (
               <p className="quiet text-[15px] whitespace-nowrap">encendida hace rato</p>
@@ -621,7 +640,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               ['todos', 'Todos', []], ['dos', 'Los dos', ['you', 'me']],
               ['yo', 'Tú', ['me']], ['tu', partner.name, ['you']],
             ] as Array<[Whose, string, Person[]]>).map(([value, label, wax]) => (
-              <button key={value} type="button" aria-pressed={whose === value} onClick={() => setWhose(value)}>
+              <button key={value} type="button" aria-pressed={whose === value} onClick={() => filter({ whose: value })}>
                 {wax.length > 0 && <span className="shelf-dots">{wax.map(who => <Wax key={who} who={who} size={9} />)}</span>}
                 {label}
               </button>
@@ -634,11 +653,11 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             <label className="shelf-search">
               <Search size={18} />
               <span className="sr-only">Buscar por título o autor</span>
-              <input type="search" enterKeyHint="search" placeholder="Título o autor" value={text} onChange={event => setText(event.currentTarget.value)} />
+              <input type="search" enterKeyHint="search" placeholder="Título o autor" value={text} onChange={event => filter({ text: event.currentTarget.value })} />
             </label>
             <label className="shelf-order">
               <span className="sr-only">Ordenar los leídos</span>
-              <select value={order} onChange={event => setOrder(event.currentTarget.value as ShelfOrder)}>
+              <select value={order} onChange={event => filter({ order: event.currentTarget.value as ShelfOrder })}>
                 <option value="fecha">Por año</option>
                 <option value="titulo">Por título</option>
                 <option value="autor">Por autor</option>
@@ -668,7 +687,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             <h2>{hasLibrary ? 'No hay libros con estos filtros.' : 'Aquí empieza tu estantería.'}</h2>
             <p>{hasLibrary ? 'Prueba con otro título, autor o lector.' : `Aquí irán quedando los lomos de lo que ${partner ? 'leáis' : 'leas'}. Cada uno con su cinta.`}</p>
             {hasLibrary
-              ? <button type="button" onClick={() => { setText(''); setWhose('todos') }}>Ver todos los libros</button>
+              ? <button type="button" onClick={() => filter({ text: '', whose: 'todos' })}>Ver todos los libros</button>
               : <Link className="btn btn-primary mt-5" to="/anadir"><Plus size={20} /> Añadir un libro</Link>}
           </div>
         )}

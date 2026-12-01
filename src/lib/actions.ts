@@ -4,12 +4,13 @@ import {
 import { canLeaveEmber, emberWaiting } from './ember'
 import { marksOf, serverHasGlass, toMark, withMark, type Point } from './glass'
 import { fractionOf } from './lock'
-import { currentReading, isLit, live, serverKnows } from './model'
+import { currentReading, isLit, live, pausedOvernight, serverKnows } from './model'
 import { isCover } from './photo'
 import { enqueue, forgetRow, getDb, getMe, keep, patch, save } from './sync/store'
 import { isoDate, minutesBetween, nightOf, parseDay } from './time'
 import type { Book, City, Color, Reading, Session, Slip, SlipKind, Status, Thing, Unit } from './types'
 import { litSpans, pausedSpans, resumedSpans, spansSoFar, trimSpans } from './together'
+import { beganAt, neighbours, reachesBookmark } from './thread'
 import { recentSky } from './weather'
 
 /** Everything the two of you can *do*. Each is a local write; the store takes care of the server. */
@@ -51,7 +52,8 @@ export function wipeGlass() {
 
 export function lightCandle(reading: Reading) {
   const me = getDb().profiles[getMe()]
-  if (!me) return
+  // An evening still to be saved from another night keeps its book and its time until it is.
+  if (!me || pausedOvernight(me, Date.now())) return
   const already = isLit(me, Date.now())
   // A finished book is read again: the candle is for the new reading.
   const open = reading.status === 'leyendo' ? reading : openBook(reading)
@@ -71,6 +73,7 @@ export function lightCandle(reading: Reading) {
 
 /** Decides which open book the candle is for, without lighting it. */
 export function chooseCandle(reading: Reading) {
+  if (pausedOvernight(getDb().profiles[getMe()], Date.now())) return
   patch('profiles', getMe(), { candle_reading_id: reading.id })
 }
 
@@ -106,7 +109,7 @@ export function pauseCandle() {
  */
 export function resumeCandle() {
   const me = getDb().profiles[getMe()]
-  if (!me?.candle_lit_at || !me.candle_paused_at) return
+  if (!me?.candle_lit_at || !me.candle_paused_at || pausedOvernight(me, Date.now())) return
   const paused = Date.now() - new Date(me.candle_paused_at).getTime()
   patch('profiles', me.id, {
     candle_lit_at: new Date(new Date(me.candle_lit_at).getTime() + Math.max(0, paused)).toISOString(),
@@ -148,8 +151,11 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
   const began = past ? eveningOf(day) : (startedAt ?? (minutes ? new Date(now.getTime() - minutes * 60_000).toISOString() : now.toISOString()))
   const stamp = now.toISOString()
   // An evening from before one already written down tells where the book was then, not where it is now.
-  const at = (s: Session) => s.started_at ?? s.created_at
-  const later = past && Object.values(getDb().sessions).some((s) => s.reading_id === reading.id && !s.deleted_at && at(s) > began)
+  const evenings = live(getDb().sessions).filter((s) => s.reading_id === reading.id)
+  const late = past || (!!startedAt && nightOf(new Date(startedAt)) < nightOf(now))
+  const after = late ? neighbours(evenings, { started_at: began, created_at: stamp }).after : undefined
+  // The one after it had counted its pages as its own: each keeps what was read in it.
+  const shares = !!after && after.from_pos <= position && position <= after.to_pos && reachesBookmark(evenings, after, reading)
   const me = getDb().profiles[getMe()]
   // Only for tonight: the weather now says nothing of another night's.
   const sky = !past && nightOf(new Date(began)) === nightOf(now) && serverKnows(me) ? recentSky(me.city, now.getTime()) : null
@@ -164,7 +170,7 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
     day: nightOf(new Date(began)),
     started_at: began,
     minutes: minutesOrNull(minutes),
-    from_pos: Math.min(reading.position, position),
+    from_pos: shares ? after.from_pos : Math.min(reading.position, position),
     to_pos: position,
     place: placeOrNull(place),
     ...(sky ? { sky } : {}),
@@ -174,14 +180,17 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
     deleted_at: null,
   }
   save('sessions', session)
+  if (shares && position !== after.from_pos) patch('sessions', after.id, { from_pos: position })
   patch('readings', reading.id, {
-    position: later ? reading.position : position,
+    // One with a candle says where the book is now, if that is further on.
+    position: !after ? position : past ? reading.position : Math.max(reading.position, position),
     status: reading.status === 'pendiente' ? 'leyendo' : reading.status,
     // Started no later than the earliest evening with it.
     started_on: reading.started_on && reading.started_on <= session.day ? reading.started_on : session.day,
   })
-  // Writing down a past night leaves tonight's candle as it is.
-  if (!past && getDb().profiles[getMe()]?.candle_lit_at) snuffCandle()
+  // Writing down a past night leaves tonight's candle as it is; tonight's, one still to be saved from another night.
+  const candle = getDb().profiles[getMe()]
+  if (!past && candle?.candle_lit_at && (startedAt || !pausedOvernight(candle, now.getTime()))) snuffCandle()
   return session
 }
 
@@ -202,32 +211,80 @@ export interface EveningFix {
   day?: string
 }
 
-/** Corrects a saved evening. If it was the last one, the bookmark follows the corrected page. */
+/** Corrects a saved evening. The next one begins at the corrected page; if it was the last one, the bookmark follows. */
 export function editSession(session: Session, { position, minutes, place, day }: EveningFix) {
   const db = getDb()
   const reading = db.readings[session.reading_id]
   const to = Math.max(0, Math.min(reading?.total ?? position, Math.round(position)))
-  const at = (s: Session) => s.started_at ?? s.created_at
-  const later = Object.values(db.sessions).some(
-    (s) => s.reading_id === session.reading_id && !s.deleted_at && s.id !== session.id && at(s) > at(session),
-  )
+  const moved = day && day !== session.day ? { day, started_at: eveningOf(day) } : null
+  const evenings = live(db.sessions).filter((s) => s.reading_id === session.reading_id)
+  const { before, after } = neighbours(evenings, session)
+  // Put on another side of its neighbours, what each of them read is left as it was.
+  const there = moved ? neighbours(evenings, { ...session, ...moved }) : { before, after }
+  const inPlace = there.before?.id === before?.id && there.after?.id === after?.id
   patch('sessions', session.id, {
     to_pos: to,
-    from_pos: Math.min(session.from_pos, to),
+    from_pos: Math.min(inPlace && reading ? beganAt(session, before, reading.total) : session.from_pos, to),
     minutes: minutesOrNull(minutes),
     place: placeOrNull(place),
-    ...(day && day !== session.day ? { day, started_at: eveningOf(day) } : {}),
+    ...moved,
     // Put on another night, nobody knows when its candle burned; made shorter, neither did it burn for longer.
-    ...(session.lit ? { lit: day && day !== session.day ? [] : trimSpans(session.lit, minutesOrNull(minutes)) } : {}),
+    ...(session.lit ? { lit: moved ? [] : trimSpans(session.lit, minutesOrNull(minutes)) } : {}),
   })
   if (reading && day && reading.started_on && day < reading.started_on) patch('readings', reading.id, { started_on: day })
-  if (reading && !later && reading.status === 'leyendo' && reading.position === session.to_pos && to !== session.to_pos) {
+  if (inPlace && after && after.from_pos === session.to_pos && to !== session.to_pos) {
+    patch('sessions', after.id, { from_pos: Math.min(to, after.to_pos) })
+  }
+  if (reading && !after && reading.status === 'leyendo' && reading.position === session.to_pos && to !== session.to_pos) {
     patch('readings', reading.id, { position: to })
   }
 }
 
-export function removeSession(session: Session) {
+/** A position that changed with an evening, and what it was. */
+interface Shift {
+  id: string
+  was: number
+  now: number
+}
+
+/** What removeSession changed, so «Deshacer» can put exactly that back. */
+export interface RemovedSession {
+  session: Session
+  /** Where the next evening begins. */
+  next: Shift | null
+  /** The bookmark, if it was the last evening and it is back where it was before. */
+  bookmark: Shift | null
+}
+
+/**
+ * Takes an evening away as if it had never been written down: the next one begins where this one did; if there
+ * is none, the bookmark goes back there, unless it has been moved since or the book is no longer being read.
+ */
+export function removeSession(session: Session): RemovedSession {
+  const db = getDb()
+  const reading = db.readings[session.reading_id]
+  const { before, after } = neighbours(live(db.sessions).filter((s) => s.reading_id === session.reading_id), session)
+  const start = beganAt(session, before, reading?.total ?? 0)
   patch('sessions', session.id, { deleted_at: nowIso() })
+  const removed: RemovedSession = { session, next: null, bookmark: null }
+  if (after) {
+    const now = Math.min(start, after.to_pos)
+    if (after.from_pos === session.to_pos && now !== after.from_pos) {
+      removed.next = { id: after.id, was: after.from_pos, now }
+      patch('sessions', after.id, { from_pos: now })
+    }
+  } else if (reading?.status === 'leyendo' && reading.position === session.to_pos && start !== reading.position) {
+    removed.bookmark = { id: reading.id, was: reading.position, now: start }
+    patch('readings', reading.id, { position: start })
+  }
+  return removed
+}
+
+export function restoreSession({ session, next, bookmark }: RemovedSession) {
+  const db = getDb()
+  save('sessions', { ...(db.sessions[session.id] ?? session), deleted_at: null })
+  if (next && db.sessions[next.id]?.from_pos === next.now) patch('sessions', next.id, { from_pos: next.was })
+  if (bookmark && db.readings[bookmark.id]?.position === bookmark.now) patch('readings', bookmark.id, { position: bookmark.was })
 }
 
 // ── Books ──
@@ -431,10 +488,14 @@ export function resizeReading(reading: Reading, unit: Unit, wanted: number) {
 /** Closes the book: it goes to the shelf. */
 export function finishReading(reading: Reading, rating: number | null, day?: string) {
   snuffForReading(reading)
+  const finished = day ?? nightOf(new Date())
+  const started = getDb().readings[reading.id]?.started_on
   patch('readings', reading.id, {
     status: 'terminado',
     position: reading.total,
-    finished_on: day ?? nightOf(new Date()),
+    finished_on: finished,
+    // Finished before it was said to begin: that was when it was written down, not when it was read.
+    ...(started && started > finished ? { started_on: null } : {}),
     rating: ratingOrNull(rating),
   })
   enqueue({ id: uid(), kind: 'notify', what: 'final', ref: reading.id })
@@ -454,11 +515,17 @@ export function shelveForLater(reading: Reading) {
   patch('readings', reading.id, { status: 'pendiente' })
 }
 
-/** Says how I have a book, from wherever: the four states lead to the same four moves. */
-export function setStatus(reading: Reading, status: Status) {
+/** Corrects when a finished reading began (if that is known) and ended. Nobody is told again. */
+export function setDates(reading: Reading, started: string | null, finished: string) {
+  if (reading.status !== 'terminado' || finished > nightOf(new Date()) || (started && started > finished)) return
+  patch('readings', reading.id, { started_on: started, finished_on: finished })
+}
+
+/** Says how I have a book, from wherever: the four states lead to the same four moves. `day`: when it was finished. */
+export function setStatus(reading: Reading, status: Status, day?: string) {
   if (status === reading.status) return
   if (status === 'leyendo') openBook(reading)
-  else if (status === 'terminado') finishReading(reading, reading.rating)
+  else if (status === 'terminado') finishReading(reading, reading.rating, day)
   else {
     if (status === 'dejado') dropReading(reading)
     else shelveForLater(reading)
@@ -585,8 +652,4 @@ export function openSlip(slip: Slip, loved: boolean | null = null) {
   keep('slips', { ...slip, seen_at: slip.seen_at ?? nowIso(), loved: loved ?? slip.loved })
   enqueue({ id: uid(), kind: 'open', slip: slip.id, loved })
   if (first) enqueue({ id: uid(), kind: 'notify', what: 'hallazgo', ref: slip.id })
-}
-
-export function restoreSession(session: Session) {
-  save('sessions', { ...(getDb().sessions[session.id] ?? session), deleted_at: null })
 }

@@ -46,6 +46,9 @@ export function fmtToday(now: Date): string {
   return `${WEEKDAYS[now.getDay()]}, ${now.getDate()} de ${MONTHS[now.getMonth()]}`
 }
 
+/** «de ayer», «del 17 de noviembre»: which evening it was, said of a past night. */
+export const whichNight = (day: string, today: string) => (day === addDays(today, -1) ? 'de ayer' : `del ${fmtDay(day, today)}`)
+
 /** «34 min», «1 h», «1 h 05». */
 export function fmtMinutes(minutes: number): string {
   const m = Math.max(0, Math.round(minutes))

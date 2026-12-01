@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   editBook, markNext, editSession, finishReading, leaveSlip, lightCandle, openBook, placeBookmark, rateReading, removeBook,
-  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, saveEvening,
+  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, saveEvening, setDates,
 } from '@/lib/actions'
 import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally } from '@/lib/model'
 import { PAGES_MAX } from '@/lib/limits'
@@ -30,7 +30,7 @@ import { DayField } from '@/ui/DayField'
 import { BookReviews, BookSlips } from './BookSlips'
 
 /** «finish»: closing a book already finished; «finishing»: about to, nothing is saved until «Guardar». */
-type Open = null | 'log' | 'finish' | 'finishing' | 'more' | 'place' | 'edit' | 'size' | 'remove' | 'status' | 'start'
+type Open = null | 'log' | 'finish' | 'finishing' | 'more' | 'place' | 'edit' | 'size' | 'remove' | 'status' | 'start' | 'dates'
 
 /** A book pulled off the shelf: where each of you is in it, and everything it has gathered. */
 export function BookPage() {
@@ -62,6 +62,8 @@ export function BookPage() {
   const earlier = [...(view.myPast ?? []), ...(view.theirPast ?? [])]
     .filter((r) => r.status === 'terminado' && r.finished_on)
     .sort((a, b) => a.finished_on!.localeCompare(b.finished_on!))
+  /** The times I finished it, the last one too: their dates can be corrected. */
+  const myTimes = [...(view.myPast ?? []), mine].filter((r) => r?.status === 'terminado') as Reading[]
   const times = (who?: Reading) => earlier.filter((r) => r.user_id === who?.user_id).length
   const close = () => {
     setOpen(null)
@@ -282,6 +284,7 @@ export function BookPage() {
           <Option onClick={() => setOpen('edit')}>Corregir título, autor, páginas o portada</Option>
           {mine && mine.status !== 'terminado' && <Option onClick={() => setOpen('size')}>Cambiar cómo lo cuento (páginas o %)</Option>}
           {mine && <Option onClick={() => setOpen('status')}>Cambiar su estado (leyendo, para luego, terminado, dejado)</Option>}
+          {myTimes.length > 0 && <Option onClick={() => setOpen('dates')}>Corregir cuándo lo leí</Option>}
           {mine?.status === 'pendiente' &&
             (isNext(mine) ? (
               <Option onClick={() => { markNext(mine, false); close() }}>Ya no es el siguiente</Option>
@@ -335,6 +338,10 @@ export function BookPage() {
 
       <Sheet open={open === 'edit'} onClose={close} title="Corregir el libro">
         {open === 'edit' && <Edit book={book} reading={mine} onDone={close} />}
+      </Sheet>
+
+      <Sheet open={open === 'dates'} onClose={close} title="¿Cuándo lo leíste?">
+        {open === 'dates' && <Dates readings={myTimes} onDone={close} />}
       </Sheet>
 
       <Sheet open={open === 'size'} onClose={close} title="¿Cómo lo cuentas?">
@@ -402,8 +409,9 @@ function Evening({ session, own, name, unit, onFix }: EveningProps) {
             className="icon-btn quiet"
             aria-label={`Quitar la velada del ${fmtDay(session.day)}`}
             onClick={() => {
-              removeSession(session)
-              toast('Velada quitada', { label: 'Deshacer', run: () => restoreSession(session) })
+              const removed = removeSession(session)
+              const back = removed.bookmark && (unit === 'porcentaje' ? `al ${removed.bookmark.now} %` : `a la ${removed.bookmark.now}`)
+              toast(back ? `Velada quitada. Vuelves ${back}` : 'Velada quitada', { label: 'Deshacer', run: () => restoreSession(removed) })
             }}
           >
             <Close size={18} />
@@ -506,11 +514,14 @@ function Log({ reading, onDone }: { reading: Reading; onDone: (finished: boolean
 function Finish({ reading, book, partner, pending, onDone }: { reading: Reading; book: Book; partner: string | null; pending: boolean; onDone: () => void }) {
   const [rating, setRating] = useState<number | null>(reading.rating)
   const [note, setNote] = useState('')
+  const [today] = useState(() => nightOf(new Date()))
+  const [day, setDay] = useState(today)
   return (
     <div className="flex flex-col gap-6">
       <p className="quiet">
         {pending ? 'La última página. Al guardar, el libro irá a la estantería con tu cinta.' : 'La última página. El libro ya está en la estantería con tu cinta.'}
       </p>
+      {pending && <DayField value={day} onChange={setDay} today={today} label="¿Cuándo lo terminaste?" />}
       <div>
         <p className="label">¿Cuánto te ha gustado? <span className="text-[15px]">(si quieres)</span></p>
         <Stars value={rating} onChange={setRating} />
@@ -534,7 +545,7 @@ function Finish({ reading, book, partner, pending, onDone }: { reading: Reading;
       <button
         className="btn btn-primary"
         onClick={() => {
-          if (pending) finishReading(reading, rating)
+          if (pending) finishReading(reading, rating, day)
           else rateReading(reading, rating)
           if (note.trim()) leaveSlip({ book, kind: 'nota', page: null, body: note })
           onDone()
@@ -543,6 +554,49 @@ function Finish({ reading, book, partner, pending, onDone }: { reading: Reading;
         Guardar
       </button>
     </div>
+  )
+}
+
+/** When each of my finished readings began and ended. The end decides the year it stands in on the shelf. */
+function Dates({ readings, onDone }: { readings: Reading[]; onDone: () => void }) {
+  const [today] = useState(() => nightOf(new Date()))
+  const [rows, setRows] = useState(() => readings.map((r) => ({ reading: r, started: r.started_on ?? '', finished: r.finished_on ?? '' })))
+  const put = (at: number, changes: { started?: string; finished?: string }) =>
+    setRows((all) => all.map((one, i) => (i === at ? { ...one, ...changes } : one)))
+  const wrong = ({ started, finished }: { started: string; finished: string }) =>
+    !finished ? 'Falta el día en que lo terminaste.' : finished > today ? 'Ese día aún no ha llegado.' : started > finished ? 'No puedes terminarlo antes de empezarlo.' : null
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (rows.some(wrong)) return
+    for (const { reading, started, finished } of rows) {
+      if ((reading.started_on ?? '') !== started || reading.finished_on !== finished) setDates(reading, started || null, finished)
+    }
+    onDone()
+    toast('Fechas corregidas')
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-6" noValidate>
+      {rows.map((one, i) => {
+        const id = `fechas-${i}`
+        const error = wrong(one)
+        return (
+          <fieldset key={one.reading.id} className="flex flex-col gap-4">
+            {rows.length > 1 && <legend className="mb-2 text-[18px] font-medium">La {ORDINALS[i] ?? 'última'} vez</legend>}
+            <div>
+              <label className="label" htmlFor={`${id}-fin`}>Lo terminaste</label>
+              <input id={`${id}-fin`} className="field" type="date" required max={today} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} value={one.finished} onChange={(e) => put(i, { finished: e.currentTarget.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor={`${id}-inicio`}>Lo empezaste <span className="text-[15px]">(si te acuerdas)</span></label>
+              <input id={`${id}-inicio`} className="field" type="date" max={one.finished || today} value={one.started} onChange={(e) => put(i, { started: e.currentTarget.value })} />
+            </div>
+            {error && <p id={`${id}-error`} role="status" className="text-[15px] text-danger">{error}</p>}
+          </fieldset>
+        )
+      })}
+      <p className="quiet text-[15px]">En la estantería, el libro va en el año en que lo terminaste.</p>
+      <button className="btn btn-primary" disabled={rows.some(wrong)}>Guardar</button>
+    </form>
   )
 }
 

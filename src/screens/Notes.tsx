@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link } from 'react-router'
 import { openSlip } from '@/lib/actions'
+import { useKept } from '@/lib/kept'
 import { bookViews, matchesText, type BookView } from '@/lib/model'
 import { isLeftBy, noteGroups, setNotesView, useNotesView, type LeftBy } from '@/lib/noteBooks'
 import { canSee, isNew, mailbox, slipPlace, thingName, type Bundle } from '@/lib/slips'
@@ -26,9 +27,6 @@ interface Filters {
 }
 const ALL: Filters = { by: 'todas', text: '', group: 'todos' }
 
-/** How each «Las notas» of the history was filtered, so coming back from a book finds it the same. */
-const kept = new Map<string, Filters>()
-
 /**
  * «Las notas»: everything you two have left between pages, notes and things, in one place. First the books, with
  * what sticks out of them, to choose one and leaf through it; or all of it in a list, book by book, read as what
@@ -36,19 +34,14 @@ const kept = new Map<string, Filters>()
  */
 export function Notes() {
   const { db, me, partner } = usePeople()
-  const { key } = useLocation()
   const view = useNotesView()
-  const [filters, setFilters] = useState<Filters>(() => kept.get(key) ?? ALL)
+  const [filters, setFilters] = useKept('notas', ALL)
   const [editing, setEditing] = useState<Slip | null>(null)
   const [looking, setLooking] = useState<Looking | null>(null)
   const bundles = useMemo(() => mailbox(db, me.id), [db, me.id])
   const views = useMemo(() => new Map(bookViews(db, me.id).map((v) => [v.book.id, v])), [db, me.id])
   const groups = useMemo(() => noteGroups(bundles, [...views.values()]), [bundles, views])
-  const filter = (changes: Partial<Filters>) => {
-    const next = { ...filters, ...changes }
-    kept.set(key, next)
-    setFilters(next)
-  }
+  const filter = (changes: Partial<Filters>) => setFilters((now) => ({ ...now, ...changes }))
 
   const total = bundles.reduce((sum, bundle) => sum + bundle.slips.length, 0)
   const things = bundles.reduce((sum, bundle) => sum + bundle.slips.filter((slip) => slip.kind === 'cosa').length, 0)

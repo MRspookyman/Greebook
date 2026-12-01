@@ -32,6 +32,14 @@ export function isPaused(person: Candle | null | undefined, now: number): boolea
   return isLit(person, now) && !!person?.candle_paused_at
 }
 
+/**
+ * Paused, and the night it was lit on is over. That evening can't be taken up again, or what was read would
+ * change nights: it is saved in its own, and reading on is another evening.
+ */
+export function pausedOvernight(person: Candle | null | undefined, now: number): boolean {
+  return isPaused(person, now) && nightOf(new Date(person!.candle_lit_at!)) !== nightOf(new Date(now))
+}
+
 /** The flame is burning right now: lit and not paused. */
 export function isBurning(person: Candle | null | undefined, now: number): boolean {
   return isLit(person, now) && !person?.candle_paused_at

@@ -7,8 +7,8 @@ import { guessPosition, paceOf } from '@/lib/pace'
 import { fmtAgo, putRecallAway, recallFor, recallPutAway, type Recall } from '@/lib/recall'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
-import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, live, minutesTonight, waxAfter } from '@/lib/model'
-import { capital, fmtMinutes, fmtSince, greeting, nightOf } from '@/lib/time'
+import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, live, minutesTonight, pausedOvernight, waxAfter } from '@/lib/model'
+import { capital, fmtDay, fmtMinutes, fmtSince, greeting, nightOf, whichNight } from '@/lib/time'
 import type { Reading } from '@/lib/types'
 import { usePeople, useNow, useWink } from '@/session'
 import { useLivingWall } from '@/lib/ambience'
@@ -31,6 +31,8 @@ import { Wax } from '@/ui/Who'
 interface Farewell {
   /** «Buenas noches» or «Hasta luego», decided when the candle goes out. */
   goodbye?: string
+  /** The night it was read, when it was not this one. */
+  night?: string
   bookId: string
   pages: number
   minutes: number | null
@@ -51,8 +53,8 @@ export function Evening() {
   const back = useBack()
   const wink = useWink(partner?.name)
   // «Apagar la vela» on the phone's notice lands here with the question already open; so does a candle left
-  // burning since who knows when: the first thing is to ask about it.
-  const [asking, setAsking] = useState(() => new URLSearchParams(window.location.search).has('apagar') || candleForgotten(me, Date.now()))
+  // burning since who knows when, or paused since another night: the first thing is to ask about it.
+  const [asking, setAsking] = useState(() => new URLSearchParams(window.location.search).has('apagar') || candleForgotten(me, Date.now()) || pausedOvernight(me, Date.now()))
   const [writing, setWriting] = useState(false)
   const [farewell, setFarewell] = useState<Farewell | null>(null)
   /** The goodbye has been said and there are notes to hand over before leaving. */
@@ -71,8 +73,10 @@ export function Evening() {
   const sessions = useMemo(() => live(db.sessions), [db.sessions])
   const tonight = nightOf(new Date(now))
   const forgotten = candleForgotten(me, now)
-  // A forgotten candle has burned down to its stub, whatever tonight has read.
-  const burnedWax = forgotten ? 0 : waxAfter(minutesTonight(sessions, me, tonight, now))
+  /** Paused since another night: which one. */
+  const overnight = pausedOvernight(me, now) ? nightOf(new Date(me.candle_lit_at!)) : null
+  // A forgotten candle has burned down to its stub, whatever tonight has read; one from another night, what it burned then.
+  const burnedWax = forgotten ? 0 : waxAfter(overnight ? burnedMs(me, now) / 60_000 : minutesTonight(sessions, me, tonight, now))
   /** As it stood the last moment it burned: blown out, it stays exactly so while it smokes. */
   const lastWax = useRef(burnedWax)
   useEffect(() => {
@@ -87,7 +91,7 @@ export function Evening() {
   const burning = isBurning(me, now)
   const paused = isPaused(me, now)
   const theirsLit = isBurning(partner, now)
-  const theirsPaused = isPaused(partner, now)
+  const theirsPaused = isPaused(partner, now) && !pausedOvernight(partner, now)
 
   if (farewell && handing && partner) {
     const leaveNow = () => navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
@@ -172,7 +176,7 @@ export function Evening() {
     setAsking(false)
     setFarewell({ ...result, wax: lastWax.current, goodbye: greeting(new Date()) === 'Buenas noches' ? 'Buenas noches' : 'Hasta luego' })
     // Only after really reading tonight, and only if they haven't: a forgotten candle was another night's.
-    if (result.saved && !forgotten && canLeaveEmber(me, partner, sessions, Date.now())) setEmber('asking')
+    if (result.saved && !forgotten && !result.night && canLeaveEmber(me, partner, sessions, Date.now())) setEmber('asking')
     else setTimeout(() => goOn(result), 3000)
   }
   const goOn = (result: Pick<Farewell, 'found' | 'finished' | 'bookId'>) => {
@@ -192,7 +196,7 @@ export function Evening() {
     goOn(result)
   }
 
-  const reminder = open && !asking && !forgotten && recall && !recallPutAway(open.reading, open.litAt) ? recall : null
+  const reminder = open && !asking && !forgotten && !overnight && recall && !recallPutAway(open.reading, open.litAt) ? recall : null
   const putAway = () => {
     if (!open || !reminder) return
     putRecallAway(open.reading, open.litAt)
@@ -256,9 +260,10 @@ export function Evening() {
         <div ref={wordsRef}>
           {out ? (
             <div role="status">
-              <h1 key={ember === 'left' ? 'left' : 'bye'} className="display fade mt-5">{ember === 'left' ? 'Le has dejado lumbre' : out.goodbye}</h1>
+              <h1 key={ember === 'left' ? 'left' : 'bye'} className="display fade mt-5">{ember === 'left' ? 'Le has dejado lumbre' : out.night && out.saved ? 'Velada guardada' : out.goodbye}</h1>
               <p className="quiet fade mt-3 text-[19px]">
                 {[
+                  out.night && out.saved && capital(fmtDay(out.night, tonight)),
                   out.pages > 0 && (out.unit === 'porcentaje' ? `${out.pages} %` : out.pages === 1 ? 'una página' : `${out.pages} páginas`),
                   out.minutes && fmtMinutes(out.minutes),
                 ]
@@ -280,10 +285,13 @@ export function Evening() {
                 <p className="quiet mt-2 text-[17px]" aria-live="polite">
                   {forgotten
                     ? `${capital(fmtProgress(open.reading))} · encendida ${fmtSince(open.litAt, now)}`
+                    : overnight
+                    ? `${capital(fmtProgress(open.reading))} · leíste ${fmtMinutes(open.burned / 60_000)}`
                     : `${capital(fmtProgress(open.reading))} · ${paused ? `en pausa · llevas ${fmtMinutes(open.burned / 60_000)}` : `leyendo ${fmtMinutes(open.burned / 60_000)}`}`}
                 </p>
                 {forgotten && <p className="mt-4 text-[17px] text-flame-ink">¿Te dejaste la vela encendida? Apágala y apunta lo que leíste de verdad.</p>}
-                {!forgotten && paused && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
+                {!forgotten && overnight && <p className="mt-4 text-[17px] text-flame-ink">La velada {whichNight(overnight, tonight)} se quedó en pausa. Guárdala en su noche y enciende otra vela para seguir leyendo.</p>}
+                {!forgotten && paused && !overnight && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
                 {!forgotten && !paused && partner && !theirsLit && emberCaught(me, partner, now) && (
                   <p className="mt-4 text-[17px] text-flame-ink">Tu vela ha prendido con la lumbre de {partner.name}.</p>
                 )}
@@ -301,7 +309,11 @@ export function Evening() {
 
       {/* Kept in place, unseen, once the candle is out: the candles must not jump as the buttons go. */}
       <footer className={`relative mx-auto flex w-full max-w-md flex-col gap-1 px-6 ${out ? 'invisible' : ''}`} style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 22px)' }}>
-        {paused ? (
+        {overnight ? (
+          <button className="btn btn-primary" onClick={ask}>
+            Guardar aquella velada
+          </button>
+        ) : paused ? (
           <div className="flex gap-2">
             <button className="btn btn-primary flex-1" onClick={() => { navigator.vibrate?.(18); resumeCandle() }}>
               Retomar
@@ -346,8 +358,8 @@ export function Evening() {
         {writing && open && <WriteSlip book={open.book} mine={open.reading} partner={partner} onDone={() => setWriting(false)} />}
       </Sheet>
 
-      <Sheet open={asking && !out} onClose={() => setAsking(false)} title={forgotten ? '¿Te dejaste la vela encendida?' : '¿Por dónde vas?'} night>
-        {asking && open && <Snuff reading={open.reading} litAt={open.litAt} burned={open.burned} forgotten={forgotten} onDone={leave} />}
+      <Sheet open={asking && !out} onClose={() => setAsking(false)} title={forgotten ? '¿Te dejaste la vela encendida?' : overnight ? `La velada ${whichNight(overnight, tonight)}` : '¿Por dónde vas?'} night>
+        {asking && open && <Snuff reading={open.reading} litAt={open.litAt} burned={open.burned} forgotten={forgotten} night={overnight} onDone={leave} />}
       </Sheet>
     </main>
   )
@@ -377,9 +389,9 @@ function RecallNote({ recall: { nights, place, note }, reading, onDone }: { reca
  * Blowing the candle out asks one thing: where the bookmark goes. The book opens where it probably is, going by
  * your pace and the minutes read, and the button says it until you have moved it yourself. The rest is already
  * filled in, except for a forgotten candle: how long it burned says nothing of how long was read, so there is no
- * guess and the minutes are left to you.
+ * guess and the minutes are left to you. One paused since another `night` is saved in that night.
  */
-function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading; litAt: string; burned: number; forgotten: boolean; onDone: (farewell: Omit<Farewell, 'wax'>) => void }) {
+function Snuff({ reading, litAt, burned, forgotten, night, onDone }: { reading: Reading; litAt: string; burned: number; forgotten: boolean; night: string | null; onDone: (farewell: Omit<Farewell, 'wax'>) => void }) {
   const { db, me } = usePeople()
   /** Where the book was moved to; null while it is still where it opened by itself. */
   const [moved, setMoved] = useState<number | null>(null)
@@ -417,11 +429,12 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
       .filter((s) => s.book_id === reading.book_id && s.user_id !== me.id && s.hidden && s.at != null && !s.seen_at && s.at > from && s.at <= to)
       .sort((a, b) => a.at! - b.at!)
       .map((s) => s.id)
-    saveEvening({ reading, position, minutes, place, startedAt: litAt })
-    if (position >= reading.total) finishReading(reading, reading.rating)
+    const saved = saveEvening({ reading, position, minutes, place, startedAt: litAt })
+    if (position >= reading.total) finishReading(reading, reading.rating, night ?? undefined)
     onDone({
+      ...(night ? { night } : {}),
       bookId: reading.book_id,
-      pages: Math.max(0, position - reading.position),
+      pages: saved.to_pos - saved.from_pos,
       minutes,
       unit: reading.unit,
       finished: position >= reading.total,
@@ -463,7 +476,7 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
         </div>
       ) : (
         <div className="flex items-start justify-between gap-3">
-          <span className="quiet pt-2.5">Has leído</span>
+          <span className="quiet pt-2.5">{night ? 'Leíste' : 'Has leído'}</span>
           <MinutesField value={minutes ?? 1} onChange={setMinutes} />
         </div>
       )}
@@ -472,7 +485,7 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
 
       {/* Straight in the column: it can only stick within it. */}
       <button className="btn btn-primary finder-save" onClick={save}>
-        {position >= reading.total ? 'Lo he terminado' : !guessed ? 'Apagar y guardar' : percent ? `Apagar en el ${position} %` : `Apagar en la ${position}`}
+        {position >= reading.total ? 'Lo he terminado' : !guessed ? (night ? 'Guardar la velada' : 'Apagar y guardar') : `${night ? 'Guardar' : 'Apagar'} ${percent ? `en el ${position} %` : `en la ${position}`}`}
       </button>
       <button
         className="btn btn-text -mt-4 self-center"
@@ -481,7 +494,7 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
           onDone({ bookId: reading.book_id, pages: 0, minutes: null, unit: reading.unit, finished: false, saved: false })
         }}
       >
-        Al final no he leído
+        {night ? 'Al final no leí' : 'Al final no he leído'}
       </button>
     </div>
   )
