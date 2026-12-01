@@ -25,6 +25,7 @@ import { YearLetter } from '@/screens/YearLetter'
 import { Sky } from '@/screens/Sky'
 import { MistedGlass } from '@/screens/MistedGlass'
 import { OurCandle } from '@/screens/OurCandle'
+import { LeafThrough } from '@/screens/LeafThrough'
 
 function Blank() {
   return <div className="min-h-dvh bg-bg" aria-busy="true" />
@@ -64,7 +65,7 @@ function ScrollToTop() {
 function BrowserAppearance() {
   const { pathname } = useLocation()
   const db = useDb()
-  const bookId = pathname.startsWith('/libro/') ? pathname.split('/')[2] : undefined
+  const bookId = pathname.startsWith('/libro/') || pathname.startsWith('/hojear/') ? pathname.split('/')[2] : undefined
   const letterYear = pathname.startsWith('/carta/') ? pathname.split('/')[2] : undefined
   const title = pathname.startsWith('/vela/') ? 'La vela de los dos' : letterYear ? `La carta de ${letterYear}` : bookId ? db.books[bookId]?.title ?? 'Libro' : ({
     '/': 'Velas', '/mesilla': 'Mesita', '/estanteria': 'Estantería',
@@ -260,6 +261,7 @@ function Gate({ userId }: { userId: string }) {
         <Route path="/vela/:year" element={<OurCandle />} />
         <Route path="/velada" element={<Evening />} />
         <Route path="/libro/:bookId" element={<BookPage />} />
+        <Route path="/hojear/:bookId" element={<LeafThrough />} />
         <Route path="/anadir" element={<AddBook />} />
         <Route path="/ajustes" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />

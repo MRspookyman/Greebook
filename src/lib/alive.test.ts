@@ -200,9 +200,10 @@ describe('los libros que envejecen', () => {
     db.readings.antes = reading('antes', 'yo', 'a', { ...done, created_at: '1' })
     db.readings.ya = { ...db.readings.ya, ...done, created_at: '2' }
     for (let i = 0; i < 6; i++) db.slips[i] = { id: String(i), book_id: 'a', kind: i % 2 ? 'nota' : 'cosa', at: 0.1 * i, deleted_at: null } as Slip
-    const wear = wearOfAll(db, bookViews(db, 'yo'))
-    expect(wear.get('a')).toEqual({ amount: wearFor(2, 1), papers: 4 })
-    expect(wear.get('b')).toEqual({ amount: 0, papers: 0 })
+    const wear = wearOfAll(db, bookViews(db, 'yo'), 'yo')
+    expect(wear.get('a')?.amount).toBe(wearFor(2, 1))
+    expect(wear.get('a')?.papers).toHaveLength(4)
+    expect(wear.get('b')).toEqual({ amount: 0, papers: [] })
   })
 
   it('releer gasta más que las veladas, y todo tiene un tope', () => {

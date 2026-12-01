@@ -3,6 +3,8 @@ import { Navigate, useNavigate } from 'react-router'
 import { burnedMinutes, finishReading, leaveEmber, openSlip, pauseCandle, resumeCandle, saveEvening, snuffCandle } from '@/lib/actions'
 import { canLeaveEmber, emberCaught } from '@/lib/ember'
 import { fractionOf } from '@/lib/lock'
+import { guessPosition, paceOf } from '@/lib/pace'
+import { fmtAgo, putRecallAway, recallFor, recallPutAway, type Recall } from '@/lib/recall'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
 import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, live, minutesTonight, waxAfter } from '@/lib/model'
@@ -14,9 +16,9 @@ import { glowOf } from '@/lib/candle'
 import { Candle } from '@/ui/Candle'
 import { CandleWall } from '@/ui/CandleWall'
 import { EmberDish } from '@/ui/EmberDish'
-import { Back, Pause, Paper } from '@/ui/icons'
+import { Back, Close, Pause, Paper } from '@/ui/icons'
 import { MinutesField } from '@/ui/Minutes'
-import { NumberDial } from '@/ui/NumberDial'
+import { PageFinder } from '@/ui/PageFinder'
 import { PullOut } from '@/ui/PullOut'
 import { Sheet } from '@/ui/Sheet'
 import { SlipPaper } from '@/ui/SlipPaper'
@@ -24,6 +26,7 @@ import { WriteSlip } from '@/ui/WriteSlip'
 import { PlaceField } from '@/ui/PlaceField'
 import { toast } from '@/ui/toast'
 import { useBack } from '@/ui/useBack'
+import { Wax } from '@/ui/Who'
 
 interface Farewell {
   /** «Buenas noches» or «Hasta luego», decided when the candle goes out. */
@@ -78,6 +81,9 @@ export function Evening() {
 
   const reading = me.candle_reading_id ? db.readings[me.candle_reading_id] : undefined
   const book = reading ? db.books[reading.book_id] : undefined
+  // A book not read for a while: a slip of paper says where it was left, until it is put away.
+  const [, setPutAway] = useState(0)
+  const recall = useMemo(() => (reading && me.candle_lit_at ? recallFor(db, reading, me.candle_lit_at) : null), [db, reading, me.candle_lit_at])
   const burning = isBurning(me, now)
   const paused = isPaused(me, now)
   const theirsLit = isBurning(partner, now)
@@ -186,6 +192,18 @@ export function Evening() {
     goOn(result)
   }
 
+  const reminder = open && !asking && !forgotten && recall && !recallPutAway(open.reading, open.litAt) ? recall : null
+  const putAway = () => {
+    if (!open || !reminder) return
+    putRecallAway(open.reading, open.litAt)
+    setPutAway((n) => n + 1)
+  }
+  /** Behind the question, so that nothing moves as the candle goes out. */
+  const ask = () => {
+    putAway()
+    setAsking(true)
+  }
+
   const myWax = out ? out.wax : burnedWax
   const alight = !out && burning
   const theirWax = waxAfter(minutesTonight(sessions, partner, tonight, now))
@@ -231,7 +249,7 @@ export function Evening() {
             </button>
           )}
           <div ref={mineRef}>
-            <Candle color={me.color} lit={alight} paused={!out && paused} wax={myWax} size={150} lean={theirsLit ? -1 : 0} smoke={!!out} />
+            <Candle color={me.color} lit={alight} paused={!out && paused} wax={myWax} size={reminder ? 112 : 150} lean={theirsLit ? -1 : 0} smoke={!!out} />
           </div>
           {partner && <div className="w-[54px]" aria-hidden />}
         </div>
@@ -272,6 +290,9 @@ export function Evening() {
                 {!forgotten && !paused && partner && theirsLit && (
                   <p className="mt-4 text-[17px] text-flame-ink">{partner.name} también está leyendo. Toca su vela para un guiño.</p>
                 )}
+                {reminder && (
+                  <RecallNote recall={reminder} reading={open.reading} onDone={putAway} />
+                )}
               </>
             )
           )}
@@ -285,7 +306,7 @@ export function Evening() {
             <button className="btn btn-primary flex-1" onClick={() => { navigator.vibrate?.(18); resumeCandle() }}>
               Retomar
             </button>
-            <button className="btn btn-soft" onClick={() => setAsking(true)}>
+            <button className="btn btn-soft" onClick={ask}>
               Apagar
             </button>
           </div>
@@ -294,7 +315,7 @@ export function Evening() {
             <button className="btn btn-soft" aria-label="Pausar la velada" onClick={() => pauseCandle()}>
               <Pause size={20} /> Pausar
             </button>
-            <button className="btn btn-primary flex-1" onClick={() => setAsking(true)}>
+            <button className="btn btn-primary flex-1" onClick={ask}>
               Apagar la vela
             </button>
           </div>
@@ -332,13 +353,36 @@ export function Evening() {
   )
 }
 
+/** «¿Por dónde iba?»: when and where the book was left, and what you last wrote in it. A touch puts it away. */
+function RecallNote({ recall: { nights, place, note }, reading, onDone }: { recall: Recall; reading: Reading; onDone: () => void }) {
+  return (
+    <button type="button" className="recall" onClick={onDone}>
+      <span className="recall-close" aria-hidden><Close size={17} /></span>
+      <span className="recall-where">
+        {fmtAgo(nights)}{place && <>, <em>{place}</em></>}, llegaste {reading.unit === 'porcentaje' ? 'al' : 'a la página'}{' '}
+        <strong>{reading.position}{reading.unit === 'porcentaje' && ' %'}</strong>.
+      </span>
+      {note && (
+        <span className="recall-note">
+          <small><Wax who="me" size={9} /> Tu última nota · {slipPlace(note, reading)}</small>
+          <span className="hand">{note.body}</span>
+        </span>
+      )}
+      <span className="sr-only">Toca para quitarlo.</span>
+    </button>
+  )
+}
+
 /**
- * Blowing the candle out asks one thing: where the bookmark goes. The rest is already filled in, except for a
- * forgotten candle: how long it burned says nothing of how long was read, so the minutes are left to you.
+ * Blowing the candle out asks one thing: where the bookmark goes. The book opens where it probably is, going by
+ * your pace and the minutes read, and the button says it until you have moved it yourself. The rest is already
+ * filled in, except for a forgotten candle: how long it burned says nothing of how long was read, so there is no
+ * guess and the minutes are left to you.
  */
 function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading; litAt: string; burned: number; forgotten: boolean; onDone: (farewell: Omit<Farewell, 'wax'>) => void }) {
   const { db, me } = usePeople()
-  const [position, setPosition] = useState(reading.position)
+  /** Where the book was moved to; null while it is still where it opened by itself. */
+  const [moved, setMoved] = useState<number | null>(null)
   // Decided when the sheet opens, so it does not change under your fingers.
   const [guessless] = useState(forgotten)
   const [openedAt] = useState(Date.now)
@@ -346,6 +390,24 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
   const [minutes, setMinutes] = useState<number | null>(() => (guessless ? null : burnedMinutes(litAt, new Date(litAt).getTime() + burned)))
   const [place, setPlace] = useState<string | null>(null)
   const percent = reading.unit === 'porcentaje'
+  const [pace] = useState(() => (guessless ? null : paceOf(db, reading)))
+  const opensAt = pace != null && minutes ? guessPosition(reading, pace, minutes) : reading.position
+  const position = moved ?? opensAt
+  /** Nobody has said it yet. */
+  const guessed = moved == null && opensAt !== reading.position
+  const turn = percent ? 'Desliza hasta donde vayas.' : 'Pasa las hojas y toca tu página.'
+  const amount = (n: number) => (percent ? `${n} %` : n === 1 ? 'Una página' : `${n} páginas`)
+  const hint = (at: number, touched: boolean) => {
+    if (!touched) {
+      if (!reading.position && !guessed) return turn
+      if (guessed) return `Por aquí, más o menos. ${turn}`
+      return guessless || pace != null ? `Donde lo dejaste. ${turn}` : `Aún no conozco tu ritmo: está donde lo dejaste. ${turn}`
+    }
+    const read = at - reading.position
+    if (!read) return 'Donde lo dejaste'
+    if (read > 0 && !reading.position) return amount(read)
+    return read > 0 ? `${amount(read)} desde ${percent ? `el ${reading.position} %` : `la ${reading.position}`}` : `${amount(-read)} menos que la última vez`
+  }
 
   const save = () => {
     // Hidden notes of theirs between where I was and where I am now: they are handed over on the way out.
@@ -371,14 +433,8 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
   }
 
   return (
-    <div className="flex flex-col gap-7 pt-2">
-      <NumberDial
-        value={position}
-        onChange={setPosition}
-        max={reading.total}
-        label={percent ? 'Porcentaje del libro' : 'Página'}
-        suffix={percent ? '% del libro' : `de ${reading.total} páginas`}
-      />
+    <div className="flex flex-col gap-5">
+      <PageFinder reading={reading} position={position} hint={hint} moved={moved != null} onPick={setMoved} />
 
       {guessless ? (
         <div className="flex flex-col gap-2">
@@ -414,20 +470,19 @@ function Snuff({ reading, litAt, burned, forgotten, onDone }: { reading: Reading
 
       <PlaceField value={place} onChange={setPlace} />
 
-      <div className="flex flex-col gap-1">
-        <button className="btn btn-primary" onClick={save}>
-          {position >= reading.total ? 'Lo he terminado' : 'Apagar y guardar'}
-        </button>
-        <button
-          className="btn btn-text self-center"
-          onClick={() => {
-            snuffCandle()
-            onDone({ bookId: reading.book_id, pages: 0, minutes: null, unit: reading.unit, finished: false, saved: false })
-          }}
-        >
-          Al final no he leído
-        </button>
-      </div>
+      {/* Straight in the column: it can only stick within it. */}
+      <button className="btn btn-primary finder-save" onClick={save}>
+        {position >= reading.total ? 'Lo he terminado' : !guessed ? 'Apagar y guardar' : percent ? `Apagar en el ${position} %` : `Apagar en la ${position}`}
+      </button>
+      <button
+        className="btn btn-text -mt-4 self-center"
+        onClick={() => {
+          snuffCandle()
+          onDone({ bookId: reading.book_id, pages: 0, minutes: null, unit: reading.unit, finished: false, saved: false })
+        }}
+      >
+        Al final no he leído
+      </button>
     </div>
   )
 }

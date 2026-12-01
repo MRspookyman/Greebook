@@ -379,16 +379,6 @@
   border-radius: 3px 3px 1px 1px;
   pointer-events: none;
 }
-/* What you left inside sticks out of the top, behind the cloth. */
-.spine-paper {
-  position: absolute;
-  z-index: -1;
-  top: -9px;
-  width: 8px;
-  background: #f7eed4;
-  box-shadow: 0 0 0 0.5px #a8956a;
-  transform-origin: 50% 100%;
-}
 
 /* ── La lumbre ── */
 .ember-between {

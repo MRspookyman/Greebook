@@ -12,7 +12,7 @@ import { marksOf, mists, serverHasGlass, shownMarks } from '@/lib/glass'
 import { knowsTheGesture, litOnce } from '@/lib/learned'
 import { markNoticed, useNoticed } from '@/lib/noticed'
 import { askForCandleNotice } from '@/lib/ongoing'
-import { reviewsOf, waitingFor } from '@/lib/slips'
+import { isNew, reviewsOf, stopsOf, waitingFor } from '@/lib/slips'
 import { showerNow } from '@/lib/showers'
 import { skyFor } from '@/lib/sky'
 import { useSyncStatus } from '@/lib/sync/store'
@@ -219,7 +219,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     ...(wanted(view.theirs?.status) ? ['var(--you)'] : []),
     ...(wanted(view.mine?.status) ? ['var(--me)'] : []),
   ]
-  const wear = useMemo(() => (section === 'estanteria' ? wearOfAll(db, views) : null), [section, db, views])
+  const wear = useMemo(() => (section === 'estanteria' ? wearOfAll(db, views, me.id) : null), [section, db, views, me.id])
   const item = (wanted: (status?: string) => boolean) => (view: BookView): ShelfItem => ({
     book: view.book,
     wear: wear?.get(view.book.id),
@@ -235,6 +235,9 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   /** The book pulled halfway out of the shelf to look at its cover. */
   const [peek, setPeek] = useState<BookView | null>(null)
   const peekReview = peek ? reviewsOf(db, peek.book.id).findLast((slip) => slip.user_id === me.id)?.body : null
+  /** What there is to leaf through in it. */
+  const peekStops = peek ? stopsOf(db, peek.book.id, peek.mine ?? peek.theirs) : []
+  const peekNew = peekStops.reduce((sum, stop) => sum + stop.slips.filter((slip) => isNew(slip, me.id)).length, 0)
   /** The book whose state is being changed. */
   const [statusFor, setStatusFor] = useState<BookView | null>(null)
   // By their spines you first pull a book out to see its cover; facing out, you already see it.
@@ -679,7 +682,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
                 <span className="quiet text-[15px]">{left.length === 1 ? 'un libro' : `${left.length} libros`}</span>
               </span>
             }>
-              {shelfView === 'portadas' ? <Shelf items={left.map(view => ({ book: view.book, ribbons: [] }))} onOpen={take} view="portadas" /> : <>
+              {shelfView === 'portadas' ? <Shelf items={left.map(view => ({ book: view.book, ribbons: [], wear: wear?.get(view.book.id) }))} onOpen={take} view="portadas" /> : <>
                 <div className="mt-3 flex flex-col-reverse items-center gap-[2px] px-3">
                   {left.map((view, i) => <Lying key={view.book.id} book={view.book} onClick={() => take(view.book)} style={{ marginLeft: ((i % 3) - 1) * 16 }} />)}
                 </div>
@@ -777,8 +780,14 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
               </p>
             )}
             {peekReview && <p className="line-clamp-4 text-left text-[16.5px] leading-snug italic">«{peekReview}»</p>}
-            <div className="flex w-full flex-col gap-1">
-              <button className="btn btn-primary w-full" onClick={() => open(peek.book)}>
+            <div className="flex w-full flex-col gap-2">
+              {peekStops.length > 0 && (
+                <Link to={`/hojear/${peek.book.id}`} className="btn btn-primary w-full">
+                  <Paper size={20} /> Hojear lo que {partner ? 'dejasteis' : 'dejaste'}
+                </Link>
+              )}
+              {peekNew > 0 && <p className="text-[15.5px] text-flame-ink">{peekNew === 1 ? 'Hay algo por descubrir' : `Hay ${peekNew} cosas por descubrir`}</p>}
+              <button className={`btn w-full ${peekStops.length ? 'btn-soft' : 'btn-primary'}`} onClick={() => open(peek.book)}>
                 Abrir el libro
               </button>
               {peek.mine && (

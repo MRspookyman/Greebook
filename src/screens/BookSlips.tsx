@@ -1,19 +1,18 @@
 import { useMemo, useState } from 'react'
-import { openSlip, rateReading, removeSlip } from '@/lib/actions'
+import { openSlip, rateReading } from '@/lib/actions'
 import { fractionOf } from '@/lib/lock'
 import { fmtPosition, serverKnows, type BookView } from '@/lib/model'
-import { papersOf, reviewsOf, slipPlace, thingName, thingsOf } from '@/lib/slips'
-import { fmtDay, isoDate } from '@/lib/time'
+import { canSee, papersOf, reviewsOf, slipPlace, thingName, thingsOf } from '@/lib/slips'
 import type { Slip } from '@/lib/types'
 import { usePeople } from '@/session'
 import { Cover } from '@/ui/Book'
-import { Heart, Lock, Paper, Plus } from '@/ui/icons'
+import { Lock, Paper, Plus } from '@/ui/icons'
 import { Keepsake } from '@/ui/Keepsake'
 import { LeaveThing } from '@/ui/LeaveThing'
-import { PullOut } from '@/ui/PullOut'
 import { Sheet } from '@/ui/Sheet'
 import { SlipPaper } from '@/ui/SlipPaper'
 import { Stars } from '@/ui/Stars'
+import { ThingSheet, type Looking } from '@/ui/ThingSheet'
 import { Wax, type Person } from '@/ui/Who'
 import { WriteSlip } from '@/ui/WriteSlip'
 
@@ -107,19 +106,17 @@ export function BookSlips({ view }: { view: BookView }) {
   const papers = useMemo(() => papersOf(db, book.id), [db, book.id])
   const things = useMemo(() => thingsOf(db, book.id), [db, book.id])
   const [leaving, setLeaving] = useState(false)
-  /** The thing being looked at, and whether it was still in the book when it was touched. */
-  const [looking, setLooking] = useState<{ id: string; inside: boolean } | null>(null)
+  const [looking, setLooking] = useState<Looking | null>(null)
   const name = partner?.name ?? 'Tu pareja'
 
   const place = (reading?: BookView['mine']) =>
     reading && reading.status !== 'pendiente' ? fractionOf(reading.position, reading.total) : null
   const myAt = place(mine)
   const theirAt = partner ? place(theirs) : null
-  const readable = (slip: Slip) => slip.user_id === me.id || (!slip.locked && slip.body != null)
-  const inView = things.filter((slip) => readable(slip) && slip.thing)
+  const readable = (slip: Slip) => canSee(slip, me.id)
+  const inView = things.filter(readable)
   const further = things.filter((slip) => !inView.includes(slip))
   const marks = [...papers, ...things]
-  const looked = looking ? db.slips[looking.id] : undefined
   const ahead = papers.filter((slip) => !readable(slip)).length
   const unread = papers.filter((slip) => slip.user_id !== me.id && readable(slip) && !slip.seen_at).length
 
@@ -274,81 +271,7 @@ export function BookSlips({ view }: { view: BookView }) {
       <Sheet open={leaving} onClose={() => setLeaving(false)} title="Dejar algo entre páginas">
         {leaving && <LeaveThing book={book} mine={mine} partner={partner} onDone={() => setLeaving(false)} />}
       </Sheet>
-      <Sheet open={!!looked && !looked.deleted_at} onClose={() => setLooking(null)} label="Lo que hay entre las páginas" night>
-        {looked?.thing && looking && (
-          looking.inside ? (
-            <PullOut
-              key={looked.id}
-              book={book}
-              slip={looked}
-              picture={db.photos[looked.id]?.data}
-              author={name}
-              place={slipPlace(looked, mine)}
-              onOut={() => openSlip(looked)}
-              onLove={(loved) => openSlip(looked, loved)}
-              onDone={() => setLooking(null)}
-            />
-          ) : (
-            <LookAt key={looked.id} slip={looked} picture={db.photos[looked.id]?.data} own={looked.user_id === me.id} name={name} alone={!partner} onDone={() => setLooking(null)} />
-          )
-        )}
-      </Sheet>
+      <ThingSheet looking={looking} onClose={() => setLooking(null)} />
     </>
-  )
-}
-
-/** One thing, up close: who left it and when, and what can be done with it. */
-function LookAt({ slip, picture, own, name, alone, onDone }: { slip: Slip; picture?: string; own: boolean; name: string; alone: boolean; onDone: () => void }) {
-  const [sure, setSure] = useState(false)
-  const day = (iso: string) => fmtDay(isoDate(new Date(iso)))
-  return (
-    <div className="flex flex-col items-center gap-7 pt-2 text-center">
-      <Keepsake thing={slip.thing!} words={slip.body ?? ''} picture={picture} scale={1.2} />
-      <p className="quiet text-[16px]">
-        {own ? `Lo dejaste el ${day(slip.created_at)}` : `${name} lo dejó el ${day(slip.created_at)}`}
-        {own && !alone && (
-          <span className="block">
-            {slip.seen_at ? (
-              <>
-                {slip.loved && <Heart size={15} filled className="mr-1.5 inline -translate-y-px text-[#e0667c]" />}
-                {name} lo encontró el {day(slip.seen_at)}
-              </>
-            ) : (
-              `${name} aún no lo ha encontrado`
-            )}
-          </span>
-        )}
-      </p>
-      {!own ? (
-        <button
-          type="button"
-          className="icon-btn"
-          aria-pressed={slip.loved}
-          aria-label={slip.loved ? 'Te ha llegado. Quitar' : 'Decirle que te ha llegado'}
-          style={{ color: slip.loved ? '#e0667c' : undefined }}
-          onClick={() => openSlip(slip, !slip.loved)}
-        >
-          <Heart size={24} filled={slip.loved} />
-        </button>
-      ) : sure ? (
-        <div className="flex items-center gap-3">
-          <span className="quiet">¿Seguro? No se puede recuperar.</span>
-          <button
-            type="button"
-            className="btn btn-text btn-danger"
-            onClick={() => {
-              removeSlip(slip)
-              onDone()
-            }}
-          >
-            Sí, quitarlo
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="btn btn-text btn-danger" onClick={() => setSure(true)}>
-          Quitarlo del libro
-        </button>
-      )}
-    </div>
   )
 }

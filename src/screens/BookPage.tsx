@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   editBook, markNext, editSession, finishReading, leaveSlip, lightCandle, openBook, placeBookmark, rateReading, removeBook,
   removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, saveEvening,
 } from '@/lib/actions'
 import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally } from '@/lib/model'
 import { PAGES_MAX } from '@/lib/limits'
+import { stopsOf } from '@/lib/slips'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { fmtDay, fmtMinutes, nightOf } from '@/lib/time'
 import type { Book, Reading, Session, Unit } from '@/lib/types'
 import { usePeople, useNow } from '@/session'
 import { Cover } from '@/ui/Book'
 import { CoverPhoto } from '@/ui/CoverPhoto'
-import { Back, Close, Flame, More } from '@/ui/icons'
+import { Back, Close, Flame, More, Paper } from '@/ui/icons'
 import { NumberDial } from '@/ui/NumberDial'
 import { PlacementForm } from '@/ui/Placement'
 import { Sheet } from '@/ui/Sheet'
@@ -69,6 +70,8 @@ export function BookPage() {
   const candleHere = isLit(me, now) && me.candle_reading_id === mine?.id
   const evenings = byNewest(sessions)
   const total = tally(sessions)
+  /** The pages with something left on them. */
+  const inside = stopsOf(db, book.id, mine ?? theirs).length
   const shared = sessions.some((s) => s.user_id === me.id) && sessions.some((s) => s.user_id !== me.id)
 
   const light = () => {
@@ -104,6 +107,12 @@ export function BookPage() {
           {book.author && <p className="quiet mt-1.5 text-[18px] italic">{book.author}</p>}
         </div>
       </header>
+
+      {inside > 0 && (
+        <Link to={`/hojear/${book.id}`} className="btn btn-soft mt-5 w-full">
+          <Paper size={20} /> Hojear lo que {partner ? 'dejasteis' : 'dejaste'}
+        </Link>
+      )}
 
       {/* Where each of you is */}
       <section className="mt-7" aria-label="Marcapáginas">

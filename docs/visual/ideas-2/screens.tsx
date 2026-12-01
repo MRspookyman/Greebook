@@ -102,12 +102,13 @@ interface HomeProps {
 }
 
 /** The app's own candles screen, seen from either phone: whoever holds it stands on the right. */
-function Home({ phone = 'yo', date = 'Lunes, 30 de noviembre', tonight = TONIGHT, weather, season, anniversary = false, yo, ada, line, glass, between, below, windowLabel = 'Abrir el cielo', onWindow }: HomeProps) {
+export function Home({ phone = 'yo', date = 'Lunes, 30 de noviembre', tonight = TONIGHT, weather, season, anniversary = false, yo, ada, line, glass, between, below, windowLabel = 'Abrir el cielo', onWindow }: HomeProps) {
   const mine = phone === 'yo' ? yo : ada
   const theirs = phone === 'yo' ? ada : yo
   const [myWax, theirWax] = phone === 'yo' ? ['miel', 'salvia'] as const : ['salvia', 'miel'] as const
   const says = (lit: boolean) => (lit ? 'leyendo · 35 min hoy' : 'aún no ha leído hoy')
   return (
+    <>
     <div className="room room--velas gb-screen" style={{ '--me': `var(--${myWax})`, '--you': `var(--${theirWax})` } as CSSProperties}>
       <header className="room-header gb-top"><p className="eyebrow room-date">{date}</p></header>
       <div className="room-intro"><h2 className="display">Un ratito para<br /><em>nosotros.</em></h2></div>
@@ -141,8 +142,9 @@ function Home({ phone = 'yo', date = 'Lunes, 30 de noviembre', tonight = TONIGHT
           <span className="room-current-position">p. 142</span>
         </div>
       </div>
-      <Nav at="velas" phone={phone} />
     </div>
+    <Nav at="velas" phone={phone} />
+    </>
   )
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { shelfRows, spineOf } from '@/lib/shelf'
 import type { Book } from '@/lib/types'
 import type { Wear } from '@/lib/wear'
@@ -68,8 +68,8 @@ export function Shelf({ items, onOpen, view = 'lomos' }: ShelfProps) {
                   key={item.book.id}
                   type="button"
                   onClick={() => onOpen(item.book)}
-                  aria-label={`${item.book.title}${item.book.author ? `, de ${item.book.author}` : ''}${item.ratings?.length ? `, ${item.ratings[0].stars} de 5 estrellas` : ''}`}
-                  className="relative flex-none origin-bottom transition-transform duration-200 ease-out hover:-translate-y-1.5 active:-translate-y-2"
+                  aria-label={`${item.book.title}${item.book.author ? `, de ${item.book.author}` : ''}${item.ratings?.length ? `, ${item.ratings[0].stars} de 5 estrellas` : ''}${item.wear?.papers.some((paper) => paper.fresh) ? '. Hay algo por descubrir' : ''}`}
+                  className="relative isolate flex-none origin-bottom transition-transform duration-200 ease-out hover:-translate-y-1.5 active:-translate-y-2"
                 >
                   {item.ribbons.map((color, i) => (
                     <span
@@ -82,6 +82,16 @@ export function Shelf({ items, onOpen, view = 'lomos' }: ShelfProps) {
                         boxShadow: '0 1px 2px rgb(0 0 0 / 0.4)',
                         clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)',
                       }}
+                    />
+                  ))}
+                  {/* From the other side: the ribbons are on the left. */}
+                  {item.wear?.papers.map(({ mine, fresh }, i, all) => (
+                    <span
+                      key={i}
+                      aria-hidden
+                      className="cover-paper"
+                      data-fresh={fresh}
+                      style={{ '--wax': mine ? 'var(--me)' : 'var(--you)', right: 9 + (all.length - 1 - i) * 13, rotate: `${(i % 2 ? 1 : -1) * 2}deg` } as CSSProperties}
                     />
                   ))}
                   <Cover book={item.book} width={size} />

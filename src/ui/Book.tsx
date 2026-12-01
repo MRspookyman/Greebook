@@ -52,13 +52,20 @@ export function Spine({ book, ribbons = [], stars, wear, onClick, style }: Spine
       className="relative isolate block flex-none origin-bottom transition-transform duration-200 ease-out hover:-translate-y-1.5 active:-translate-y-2"
       style={{ width: spine.width, height: spine.height, ...style }}
     >
-    {Array.from({ length: wear?.papers ?? 0 }, (_, i) => (
-      <span key={i} aria-hidden className="spine-paper" style={{ left: `${30 + i * 15}%`, height: 13 + ((i * 5) % 7), rotate: `${(i % 2 ? 1 : -1) * (2 + i)}deg` }} />
+    {/* From the right: the ribbons are on the left. */}
+    {wear?.papers.map(({ mine, fresh }, i, all) => (
+      <span
+        key={i}
+        aria-hidden
+        className="spine-paper"
+        data-fresh={fresh}
+        style={{ '--wax': mine ? 'var(--me)' : 'var(--you)', right: 2 + (all.length - 1 - i) * 6, marginTop: -((i * 5) % 4), rotate: `${(i % 2 ? 1 : -1) * 2}deg` } as CSSProperties}
+      />
     ))}
     <button
       type="button"
       onClick={onClick}
-      aria-label={`${book.title}${book.author ? `, de ${book.author}` : ''}${stars ? `, ${stars} de 5 estrellas` : ''}`}
+      aria-label={`${book.title}${book.author ? `, de ${book.author}` : ''}${stars ? `, ${stars} de 5 estrellas` : ''}${wear?.papers.some((paper) => paper.fresh) ? '. Hay algo por descubrir' : ''}`}
       className="group relative block rounded-t-[3px] rounded-b-[1px] before:absolute before:-inset-x-[1.5px] before:-top-3 before:bottom-0 before:content-['']"
       style={{
         width: spine.width,

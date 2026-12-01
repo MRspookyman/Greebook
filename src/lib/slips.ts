@@ -16,6 +16,13 @@ export function thingsOf(db: Db, bookId: string): Slip[] {
     .sort((a, b) => a.at! - b.at! || a.created_at.localeCompare(b.created_at))
 }
 
+/** Whether I can see what it is: mine, or theirs once it is not hidden from me (and this phone has it). */
+export const canSee = (slip: Slip, me: string): boolean =>
+  (slip.kind !== 'cosa' || !!slip.thing) && (slip.user_id === me || (!slip.locked && slip.body != null))
+
+/** A note or a thing of theirs that I can see and haven't opened. */
+export const isNew = (slip: Slip, me: string): boolean => slip.user_id !== me && !slip.seen_at && canSee(slip, me)
+
 /** What a thing is, in words: for whoever can't see it, and wherever it is only named. */
 export function thingName(thing: Thing | null | undefined): string {
   if (!thing) return 'algo'
@@ -38,6 +45,27 @@ export function papersOf(db: Db, bookId: string): Slip[] {
   return liveSlips(db)
     .filter((slip) => slip.book_id === bookId && slip.at != null)
     .sort((a, b) => a.at! - b.at! || a.created_at.localeCompare(b.created_at))
+}
+
+/** A page of a book with something left on it. */
+export interface Stop {
+  /** «p. 96», «36 %»: in the terms of whoever looks. */
+  place: string
+  /** All that is there, notes and things. */
+  slips: Slip[]
+}
+
+/** The pages of a book where either of you left something, in reading order: what there is to leaf through. */
+export function stopsOf(db: Db, bookId: string, reader: Pick<Reading, 'unit' | 'total'> | undefined): Stop[] {
+  const stops: Stop[] = []
+  const all = [...papersOf(db, bookId), ...thingsOf(db, bookId)].sort((a, b) => a.at! - b.at! || a.created_at.localeCompare(b.created_at))
+  for (const slip of all) {
+    const place = slipPlace(slip, reader)
+    const last = stops.at(-1)
+    if (last?.place === place) last.slips.push(slip)
+    else stops.push({ place, slips: [slip] })
+  }
+  return stops
 }
 
 /**
@@ -76,7 +104,7 @@ export function waitingFor(db: Db, me: string): Waiting[] {
   return out
 }
 
-/** A book and the notes between its pages, as the mailbox shows it. */
+/** A book and what was left between its pages, notes and things, as the mailbox shows it. */
 export interface Bundle {
   book: Book
   /** In reading order. */
@@ -90,12 +118,12 @@ export interface Bundle {
 }
 
 /**
- * «Las notas»: every note between pages that the two of you have left, book by book. Books with something to
+ * «Las notas»: everything between pages that the two of you have left, book by book. Books with something to
  * read come first; after that, wherever something was written last.
  */
 export function mailbox(db: Db, me: string): Bundle[] {
   const bundles = new Map<string, Bundle>()
-  for (const slip of liveSlips(db)) {
+  for (const slip of [...liveSlips(db), ...liveThings(db)]) {
     const book = db.books[slip.book_id]
     if (slip.at == null || !book || book.deleted_at) continue
     let bundle = bundles.get(book.id)
@@ -103,7 +131,7 @@ export function mailbox(db: Db, me: string): Bundle[] {
     bundle.slips.push(slip)
     if (slip.created_at > bundle.latest) bundle.latest = slip.created_at
     if (slip.user_id === me) continue
-    if (slip.locked || slip.body == null) bundle.ahead++
+    if (!canSee(slip, me)) bundle.ahead++
     else if (!slip.seen_at) bundle.unread++
   }
   for (const bundle of bundles.values()) bundle.slips.sort((a, b) => a.at! - b.at! || a.created_at.localeCompare(b.created_at))

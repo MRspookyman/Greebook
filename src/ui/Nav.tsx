@@ -9,7 +9,7 @@ export function Nav() {
   const { db, me } = usePeople()
   const { pathname } = useLocation()
   const waiting = useMemo(() => mailbox(db, me.id).reduce((sum, bundle) => sum + bundle.unread, 0), [db, me.id])
-  if (pathname === '/velada' || pathname === '/cielo' || pathname === '/cristal' || pathname.startsWith('/vela/')) return null
+  if (pathname === '/velada' || pathname === '/cielo' || pathname === '/cristal' || pathname.startsWith('/vela/') || pathname.startsWith('/hojear/')) return null
 
   const item = (to: string, label: string, icon: ReactNode, badge = false) => (
     <Link to={to} aria-current={pathname === to ? 'page' : undefined} className="app-nav-item">
