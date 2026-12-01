@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { shelfRows, spineOf } from '@/lib/shelf'
 import type { Book } from '@/lib/types'
-import type { Wear } from '@/lib/wear'
+import type { Paper, Wear } from '@/lib/wear'
 import { Cover, Spine } from './Book'
 
 export interface ShelfItem {
@@ -12,6 +12,19 @@ export interface ShelfItem {
   ratings?: Array<{ color: string; stars: number }>
   /** What reading has done to it. */
   wear?: Wear
+}
+
+/** What sticks out of a book facing out, on the right: its ribbons are on the left. */
+export function CoverPapers({ papers }: { papers: Paper[] }) {
+  return papers.map(({ mine, fresh }, i) => (
+    <span
+      key={i}
+      aria-hidden
+      className="cover-paper"
+      data-fresh={fresh}
+      style={{ '--wax': mine ? 'var(--me)' : 'var(--you)', right: 9 + (papers.length - 1 - i) * 13, rotate: `${(i % 2 ? 1 : -1) * 2}deg` } as CSSProperties}
+    />
+  ))
 }
 
 export function Plank() {
@@ -84,16 +97,7 @@ export function Shelf({ items, onOpen, view = 'lomos' }: ShelfProps) {
                       }}
                     />
                   ))}
-                  {/* From the other side: the ribbons are on the left. */}
-                  {item.wear?.papers.map(({ mine, fresh }, i, all) => (
-                    <span
-                      key={i}
-                      aria-hidden
-                      className="cover-paper"
-                      data-fresh={fresh}
-                      style={{ '--wax': mine ? 'var(--me)' : 'var(--you)', right: 9 + (all.length - 1 - i) * 13, rotate: `${(i % 2 ? 1 : -1) * 2}deg` } as CSSProperties}
-                    />
-                  ))}
+                  {item.wear && <CoverPapers papers={item.wear.papers} />}
                   <Cover book={item.book} width={size} />
                   {item.ratings && item.ratings.length > 0 && (
                     <span aria-hidden className="absolute right-1.5 bottom-1.5 flex flex-col items-end gap-1">

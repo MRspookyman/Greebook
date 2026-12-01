@@ -98,6 +98,10 @@
   outline: 2px solid var(--flame);
   outline-offset: 2px;
 }
+/* The whole box already shows it: a second ring inside is one too many. */
+.shelf-search input:focus-visible {
+  box-shadow: none;
+}
 .shelf-search input::placeholder {
   color: var(--muted);
   opacity: 0.85;

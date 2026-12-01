@@ -26,6 +26,15 @@ export function wearFor(evenings: number, rereads: number): number {
   return Math.min(1.25, (Math.min(MANY, evenings) / MANY) * 0.5 + rereads * 0.26) * FORCE
 }
 
+/** What sticks out of a book with all this inside. There is no room for all: what is still to be found comes first. */
+export function papersOfBook(slips: Slip[], me: string): Paper[] {
+  return [...slips]
+    .sort((a, b) => Number(isNew(b, me)) - Number(isNew(a, me)) || a.at! - b.at!)
+    .slice(0, MAX_PAPERS)
+    .sort((a, b) => a.at! - b.at!)
+    .map((slip) => ({ mine: slip.user_id === me, fresh: isNew(slip, me) }))
+}
+
 /** How worn each book is: by the evenings either of you spent on it, the times it was read again, and what you left in it. */
 export function wearOfAll(db: Db, views: BookView[], me: string): Map<string, Wear> {
   const evenings = new Map<string, number>()
@@ -40,19 +49,12 @@ export function wearOfAll(db: Db, views: BookView[], me: string): Map<string, We
     if (there) there.push(slip)
     else inside.set(slip.book_id, [slip])
   }
-  // There is no room for all: the ones still to be found come first.
-  const papersIn = (book: string) =>
-    (inside.get(book) ?? [])
-      .sort((a, b) => Number(isNew(b, me)) - Number(isNew(a, me)) || a.at! - b.at!)
-      .slice(0, MAX_PAPERS)
-      .sort((a, b) => a.at! - b.at!)
-      .map((slip) => ({ mine: slip.user_id === me, fresh: isNew(slip, me) }))
   return new Map(
     views.map((view) => {
       const again = (who: 'mine' | 'theirs') => Math.max(0, finishedReadings(view, who).length - 1)
       return [view.book.id, {
         amount: wearFor(evenings.get(view.book.id) ?? 0, again('mine') + again('theirs')),
-        papers: papersIn(view.book.id),
+        papers: papersOfBook(inside.get(view.book.id) ?? [], me),
       }]
     }),
   )

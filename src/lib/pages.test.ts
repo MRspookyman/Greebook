@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bookViews } from './model'
+import { isLeftBy, noteGroups } from './noteBooks'
 import { guessPosition, paceOf } from './pace'
 import { fmtAgo, recallFor } from './recall'
 import { canSee, isNew, mailbox, stopsOf } from './slips'
@@ -144,5 +145,44 @@ describe('hojear lo que dejasteis', () => {
     ])
     const many = room([], [...Array.from({ length: 6 }, (_, i) => slip({ at: 0.1 + i / 100 })), slip({ user_id: 'tu', at: 0.9 })])
     expect(wearOfAll(many, bookViews(many, 'yo'), 'yo').get('b')?.papers.map((p) => p.fresh)).toEqual([false, false, false, true])
+  })
+})
+
+describe('los libros de «Las notas»', () => {
+  const now = reading({ id: 'now', book_id: 'leyendo' })
+  const db = {
+    ...emptyDb(),
+    books: Object.fromEntries(['leyendo', 'releido', 'pila', 'dejado', 'vacio', 'suyo'].map((id) => [id, book(id)])),
+    readings: Object.fromEntries([
+      now,
+      reading({ id: 'r1', book_id: 'releido', status: 'terminado', finished_on: '2025-03-01', created_at: '1' }),
+      reading({ id: 'r2', book_id: 'releido', status: 'terminado', finished_on: '2026-03-01', created_at: '2' }),
+      reading({ id: 'p', book_id: 'pila', status: 'pendiente', position: 0 }),
+      reading({ id: 'd', book_id: 'dejado', status: 'dejado' }),
+      reading({ id: 'v', book_id: 'vacio', status: 'terminado', finished_on: '2024-03-01' }),
+      reading({ id: 's', book_id: 'suyo', user_id: 'tu', status: 'terminado', finished_on: '2026-05-01' }),
+    ].map((r) => [r.id, r])),
+    slips: Object.fromEntries([
+      slip({ id: '1', book_id: 'leyendo', user_id: 'tu' }), slip({ id: '2', book_id: 'releido' }), slip({ id: '3', book_id: 'pila' }),
+      slip({ id: '4', book_id: 'dejado' }), slip({ id: '5', book_id: 'suyo', user_id: 'tu', seen_at: 'x', loved: true }),
+    ].map((s) => [s.id, s])),
+  }
+  const groups = () => noteGroups(mailbox(db, 'yo'), bookViews(db, 'yo'))
+
+  it('se filtran por lo que falta, cómo los tenéis y el año en que se terminaron, como en la estantería', () => {
+    expect(groups().map(({ value, books }) => [value, [...books].sort()])).toEqual([
+      ['nuevos', ['leyendo']], ['leyendo', ['leyendo']], ['2026', ['releido', 'suyo']], ['2025', ['releido']],
+      ['pendientes', ['pila']], ['dejados', ['dejado']],
+    ])
+  })
+  it('lo que no encuentra ningún libro no se ofrece, y los libros sin nada dentro no cuentan', () => {
+    expect(groups().some(({ value }) => value === '2024')).toBe(false)
+    expect(noteGroups([], bookViews(db, 'yo'))).toEqual([])
+    const seen = { ...db, slips: { ...db.slips, 1: { ...db.slips['1'], seen_at: 'x' } } }
+    expect(noteGroups(mailbox(seen, 'yo'), bookViews(seen, 'yo')).some(({ value }) => value === 'nuevos')).toBe(false)
+  })
+  it('y dentro, por quién lo dejó o por lo que llegó', () => {
+    const ids = (by: Parameters<typeof isLeftBy>[1]) => Object.values(db.slips).filter((s) => isLeftBy(s, by, 'yo')).map((s) => s.id)
+    expect([ids('todas'), ids('suyas'), ids('mias'), ids('queridas')]).toEqual([['1', '2', '3', '4', '5'], ['1', '5'], ['2', '3', '4'], ['5']])
   })
 })

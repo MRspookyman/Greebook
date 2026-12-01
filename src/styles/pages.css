@@ -248,6 +248,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.leafing > header button:not(.icon-btn) {
+  width: 100%;
+  min-height: 44px;
+  overflow: hidden;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+}
+.leafing > header small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  font-style: normal;
+}
+.leafing > header u {
+  text-underline-offset: 3px;
+}
 .leafing-book {
   position: relative;
   width: var(--w);
@@ -562,6 +578,41 @@
   0%, 82%, 100% { translate: 0 0; }
   89% { translate: 0 -3px; }
   95% { translate: 0 1px; }
+}
+
+/* ── «Las notas»: los libros ── */
+.note-books {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 30px 14px;
+  border-top: 1px dashed var(--rule);
+  margin-top: 14px;
+  padding-top: 34px;
+}
+.note-books a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.note-book {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 9px;
+}
+.note-books strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 15.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.note-books small {
+  margin-top: 3px;
+  font-size: 14px;
 }
 
 /* ── Las cosas, en «Las notas» ── */

@@ -330,7 +330,7 @@ export function ratingOf(view: BookView, whose: Whose = 'todos'): number | null 
 const plain = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').trim()
 
 /** Whether a book's title or author contains what was typed, ignoring accents and capitals. */
-export function matchesText(view: BookView, text: string): boolean {
+export function matchesText(view: Pick<BookView, 'book'>, text: string): boolean {
   const wanted = plain(text)
   return !wanted || plain(`${view.book.title} ${view.book.author}`).includes(wanted)
 }

@@ -1,8 +1,9 @@
 import { useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { Navigate, useParams } from 'react-router'
+import { Navigate, useParams, useSearchParams } from 'react-router'
 import { openSlip } from '@/lib/actions'
 import { fractionOf } from '@/lib/lock'
 import { bookViews, fmtPosition } from '@/lib/model'
+import { isLeftBy, LEFT_BY } from '@/lib/noteBooks'
 import { canSee, isNew, stopsOf, thingName } from '@/lib/slips'
 import { fmtDay, isoDate } from '@/lib/time'
 import type { Slip } from '@/lib/types'
@@ -30,10 +31,12 @@ const folio = (place: string) => place.replace('p. ', '')
 
 /**
  * «Hojear»: a book with only the pages where something was left, notes and things together. It is taken from the
- * shelf; what is still hidden has its page too, but closed.
+ * shelf or from «Las notas», where it can come with only some of it (`?de=`). What is still hidden has its page
+ * too, but closed.
  */
 export function LeafThrough() {
   const { bookId = '' } = useParams()
+  const [params, setParams] = useSearchParams()
   const { db, me, partner } = usePeople()
   const back = useBack()
   const width = useSyncExternalStore(onResize, bookWidth)
@@ -43,7 +46,15 @@ export function LeafThrough() {
   const [editing, setEditing] = useState<Slip | null>(null)
 
   const view = useMemo(() => bookViews(db, me.id).find((v) => v.book.id === bookId), [db, me.id, bookId])
-  const stops = useMemo(() => stopsOf(db, bookId, view?.mine ?? view?.theirs), [db, bookId, view])
+  const all = useMemo(() => stopsOf(db, bookId, view?.mine ?? view?.theirs), [db, bookId, view])
+  const by = LEFT_BY.find((value) => value !== 'todas' && value === params.get('de'))
+  // Settled on opening the book: taking a heart back must not take the page away from under the finger.
+  const [some] = useState(() => new Set(by ? all.flatMap(({ slips }) => slips.filter((slip) => isLeftBy(slip, by, me.id)).map((slip) => slip.id)) : []))
+  const part = by && all.some(({ slips }) => slips.some((slip) => some.has(slip.id))) ? by : null
+  const stops = useMemo(
+    () => (part ? all.map((stop) => ({ ...stop, slips: stop.slips.filter((slip) => some.has(slip.id)) })).filter(({ slips }) => slips.length > 0) : all),
+    [all, part, some],
+  )
   const last = stops.length
   const leaf = useLeaf({
     at: Math.min(page, last),
@@ -104,7 +115,26 @@ export function LeafThrough() {
         <button type="button" className="icon-btn" aria-label="Volver" onClick={back}>
           <Back />
         </button>
-        <h1>{book.title}</h1>
+        <h1>
+          {part ? (
+            <button
+              type="button"
+              aria-label={`${book.title}. Ver también lo demás`}
+              onClick={() => {
+                // Still at the same page, now among all of them.
+                setPage(stop ? 1 + all.findIndex(({ slips }) => slips.includes(stop.slips[0])) : 0)
+                setParams({}, { replace: true })
+              }}
+            >
+              {book.title}
+              <small>
+                {part === 'queridas' ? 'Con corazón' : part === 'mias' ? 'Lo tuyo' : `Lo de ${partner?.name ?? 'tu pareja'}`} · <u>ver todo</u>
+              </small>
+            </button>
+          ) : (
+            book.title
+          )}
+        </h1>
         <span className="w-11" aria-hidden />
       </header>
 
