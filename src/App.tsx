@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router'
 import { loadRemote, type Remote } from '@/lib/sync/remote'
-import { closeStore, getDb, openStore, sync, useDb, useSyncStatus } from '@/lib/sync/store'
+import { closeStore, getDb, openStore, sync, useDb, useSyncStatus, wipeStore } from '@/lib/sync/store'
 import { SessionContext, useRecovery, useSession } from './session'
 import { pendingInvite } from '@/lib/invite'
+import { forgetDrafts } from '@/lib/drafts'
 import { snuffCandle } from '@/lib/actions'
 import { isLit } from '@/lib/model'
 import { clearCandleNotice, showCandleNotice } from '@/lib/ongoing'
@@ -133,13 +134,15 @@ export default function App() {
     // Keep the room hidden before its local profile disappears.
     if (remote) await disablePush(remote)
     flushSync(() => setLeaving(true))
-    closeStore({ wipe: true })
     try {
       await remote?.signOut()
+      // Only once it is closed: until then, what has not gone up yet is nowhere else.
+      closeStore()
+      if (userId) await wipeStore(userId)
+      forgetDrafts()
       setUserId(null)
       setReadyFor(null)
     } catch {
-      if (remote && userId) await openStore(remote, userId, toast)
       toast('No he podido cerrar la sesión. Prueba otra vez.')
     } finally {
       setLeaving(false)

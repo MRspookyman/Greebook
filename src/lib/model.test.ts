@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   bookViews, byNewest, candleReading, dropped, heldBy, isLit, isNext, matchesText, ratingOf, sortViews, nightstand, pile, shelves, standGroups, tally, minutesTonight, waxAfter, isPaused, isBurning, burnedMs, candleForgotten,
-  currentReading,
+  currentReading, isReading, starsOf, withArticle,
 } from './model'
 import { stepMinutes } from './time'
-import { emptyDb, type Book, type Db, type Reading, type Session } from './types'
+import { emptyDb, type Book, type Db, type Profile, type Reading, type Session } from './types'
 
 const book = (id: string, extra: Partial<Book> = {}): Book => ({
   id, title: id, author: '', cover_url: null, pages: 300, year: null, isbn: null, added_by: 'me',
@@ -193,6 +193,37 @@ describe('la vela', () => {
     expect(candleForgotten(paused, at(11, 21).getTime())).toBe(false)
     expect(minutesTonight([], paused, '2026-11-11', at(11, 21).getTime())).toBe(0)
     expect(candleForgotten({ candle_lit_at: null }, at(11, 21).getTime())).toBe(false)
+  })
+})
+
+describe('si alguien está leyendo', () => {
+  const now = Date.parse('2026-11-10T21:00:00Z')
+  const world = db([book('a')], [reading('r', 'tu', 'a')])
+  const lit = (minutes: number, extra: Partial<Profile> = {}) =>
+    ({ id: 'tu', candle_lit_at: new Date(now - minutes * 60_000).toISOString(), candle_reading_id: 'r', ...extra }) as Profile
+
+  it('es tener la vela encendida, no olvidada, para un libro que sigue ahí', () => {
+    expect(isReading(world, lit(30), now)).toBe(true)
+    expect(isReading(world, lit(30 * 60), now)).toBe(false)
+    expect(isReading(world, lit(30, { candle_paused_at: new Date(now).toISOString() }), now)).toBe(false)
+    expect(isReading(world, lit(30, { candle_reading_id: null }), now)).toBe(false)
+    expect(isReading(db([book('a', { deleted_at: 'x' })], [reading('r', 'tu', 'a')]), lit(30), now)).toBe(false)
+    expect(isReading(world, null, now)).toBe(false)
+  })
+})
+
+describe('un libro que se relee', () => {
+  it('conserva en la estantería su cinta y las estrellas de la última vez', () => {
+    const past = reading('antes', 'yo', 'a', { status: 'terminado', finished_on: '2025-03-01', rating: 4, created_at: '2025-01-01' })
+    const [view] = bookViews(db([book('a')], [past, reading('ahora', 'yo', 'a', { status: 'leyendo', rating: null, created_at: '2026-01-01' })]), 'yo')
+    expect([heldBy(view, 'yo', 'terminado'), heldBy(view, 'tu', 'terminado')]).toEqual([true, false])
+    expect([starsOf(view, 'mine'), starsOf(view, 'theirs')]).toEqual([4, null])
+  })
+})
+
+describe('por dónde va', () => {
+  it('lleva su artículo', () => {
+    expect(['p. 142', 'página 142 de 600', '36 %', '36 % del libro'].map(withArticle)).toEqual(['la p. 142', 'la página 142 de 600', 'el 36 %', 'el 36 % del libro'])
   })
 })
 

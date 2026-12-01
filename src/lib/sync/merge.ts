@@ -14,11 +14,19 @@ export type Cursors = Partial<Record<'books' | 'readings' | 'sessions', string>>
 /** How a row waiting to be uploaded is named in the queue. */
 export const keyOf = (table: Table, id: string) => `${table}:${id}`
 
+/** A slip of theirs opened here that the server has not been told about yet. */
+export interface Opened {
+  slip: string
+  /** Null leaves the heart as it was. */
+  loved: boolean | null
+}
+
 /**
  * Folds what the server sent into the local copy.
- * A row still waiting to be uploaded is never overwritten: the local change wins until it is sent.
+ * A row still waiting to be uploaded is never overwritten: the local change wins until it is sent. Neither is
+ * a slip `opened` here: it stays open, with its heart.
  */
-export function mergePull(db: Db, dirty: ReadonlySet<string>, pulled: Pulled): Db {
+export function mergePull(db: Db, dirty: ReadonlySet<string>, pulled: Pulled, opened: readonly Opened[] = []): Db {
   const next: Db = {
     profiles: { ...db.profiles },
     books: { ...db.books },
@@ -42,6 +50,10 @@ export function mergePull(db: Db, dirty: ReadonlySet<string>, pulled: Pulled): D
   for (const row of pulled.slips) next.slips[row.id] = row
   for (const row of Object.values(db.slips)) {
     if (dirty.has(keyOf('slips', row.id))) next.slips[row.id] = row
+  }
+  for (const { slip, loved } of opened) {
+    const row = next.slips[slip]
+    if (row) next.slips[slip] = { ...row, seen_at: row.seen_at ?? db.slips[slip]?.seen_at ?? null, loved: loved ?? row.loved }
   }
   // A picture stays for as long as its slip does.
   for (const row of Object.values(db.photos)) {

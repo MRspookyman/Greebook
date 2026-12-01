@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { withArticle } from '@/lib/model'
 import { fmtDay, isoDate } from '@/lib/time'
 import type { Slip } from '@/lib/types'
 import { Heart, Lock } from './icons'
@@ -68,7 +69,7 @@ export function SlipPaper({ slip, mine, author, other, color, place, opening, la
           {seal}
           <span className="opacity-70">{author}</span>
         </span>
-        <span className="block text-[17.5px] leading-snug">{author} ha dejado una nota{place ? ` en la ${place}` : ''}</span>
+        <span className="block text-[17.5px] leading-snug">{author} ha dejado una nota{place ? ` en ${withArticle(place)}` : ''}</span>
         <span className="mt-1 block text-[15px] opacity-70">Toca para leerla</span>
       </button>
     )

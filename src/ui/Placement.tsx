@@ -24,7 +24,8 @@ const CHOICES: Array<{ status: Status; started?: boolean; title: string; detail:
 
 /** Where a book goes when it enters the room, and how you count it: pages or Kindle's %. */
 export function PlacementForm({ pages, action = 'Añadir', onDone }: Props) {
-  const [thisYear] = useState(() => new Date().getFullYear())
+  // The night's, like the day it is saved with: just after midnight on New Year's Eve it is still that year.
+  const [thisYear] = useState(() => Number(nightOf(new Date()).slice(0, 4)))
   const [status, setStatus] = useState<Status>('leyendo')
   const [unit, setUnit] = useState<Unit>('paginas')
   const [total, setTotal] = useState(pages ? String(pages) : '')

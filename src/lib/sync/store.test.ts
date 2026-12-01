@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Book, Photo, Reading, Row, Session, Slip, Table } from '../types'
 import { keyOf, type Pulled } from './merge'
 import { RemoteError, type Remote } from './remote'
+import { openSlip } from '../actions'
 import { closeStore, discardRefused, forgetRow, getDb, getSyncStatus, openStore, retryRefused, save, sync } from './store'
 
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }))
@@ -110,6 +111,33 @@ describe('las fotos', () => {
     await sync()
     expect(pushed).toEqual(['slips:x', 'slips:y', 'photos:x'])
     expect(getSyncStatus()).toMatchObject({ pending: 0, refused: [] })
+  })
+})
+
+describe('abrir una nota', () => {
+  it('si el servidor falla, sigue abierta con su corazón y se lo dice después, con un solo aviso', async () => {
+    const { remote } = server(() => null)
+    let down = true
+    let there = { id: 'n', user_id: 'tu', book_id: 'b', kind: 'nota', body: 'hola', seen_at: null, loved: false, deleted_at: null } as unknown as Slip
+    const told: string[] = []
+    Object.assign(remote, {
+      pull: async () => ({ ...nothing, slips: [there] }),
+      openSlip: async (_: string, loved: boolean | null) => {
+        if (down) throw new RemoteError('500', false)
+        there = { ...there, seen_at: 'servidor', loved: loved ?? there.loved }
+      },
+      notify: async (what: string) => void told.push(what),
+    })
+    await openStore(remote, 'u', () => {})
+    openSlip(getDb().slips.n)
+    openSlip(getDb().slips.n, true)
+    await sync()
+    expect(getDb().slips.n).toMatchObject({ seen_at: expect.any(String), loved: true })
+    openSlip(getDb().slips.n)
+    down = false
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(getDb().slips.n).toMatchObject({ seen_at: 'servidor', loved: true })
+    expect([told, getSyncStatus().pending]).toEqual([['hallazgo'], 0])
   })
 })
 

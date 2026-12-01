@@ -131,7 +131,8 @@ const time = (iso: string) => Date.parse(iso) || 0
  * What restoring `backup` over `local` would write, without writing it. Only rows `me` may write: shelf
  * books added by me or my partner, and my own bookmarks, evenings and notes. A row alive here and at
  * least as new as in the copy is left alone; one missing or taken off here comes back if the copy has it
- * alive. A book that is on the shelf under another id (added again since) takes the copy's rows in.
+ * alive. A book that is on the shelf under another id (added again since) takes the copy's rows in, and so does
+ * a bookmark of mine put in again since. Every other time I read a book comes back with its own evenings.
  */
 export function planRestore(local: Db, backup: Backup, me: string): RestorePlan {
   const partner = local.profiles[me]?.partner_id ?? null
@@ -175,10 +176,22 @@ export function planRestore(local: Db, backup: Backup, me: string): RestorePlan 
   }
   const bookAfter = (id: string) => books.get(id) ?? (alive(local.books[id]) ? id : undefined)
 
-  // Bookmarks: one of mine per book. If the book already has another, the copy's evenings go to that one.
+  // Bookmarks: copy id → the id it has here afterwards. One put in again since the copy stands for one of the
+  // copy's that is gone, and takes its evenings: the open one or, for a finished one, one finished that same year.
   const readings = new Map<string, string>()
-  const held = new Map(live(local.readings).filter((r) => r.user_id === me).map((r) => [r.book_id, r.id]))
-  for (const reading of live(copy.readings) as Reading[]) {
+  const since = live(local.readings)
+    .filter((r) => r.user_id === me && !alive(copy.readings[r.id]))
+    .sort((a, b) => time(a.created_at) - time(b.created_at))
+  const standIn = (gone: Reading, bookId: string): Reading | undefined => {
+    const at = since.findIndex(
+      (r) =>
+        r.book_id === bookId &&
+        (gone.status !== 'terminado' || (r.status === 'terminado' && r.finished_on?.slice(0, 4) === gone.finished_on?.slice(0, 4))),
+    )
+    return at < 0 ? undefined : since.splice(at, 1)[0]
+  }
+  // Oldest first, as they were read: the open one is the last to look for the one that stands for it.
+  for (const reading of (live(copy.readings) as Reading[]).sort((a, b) => time(a.created_at) - time(b.created_at))) {
     plan.inCopy.readings++
     if (reading.user_id !== me) {
       if (!local.readings[reading.id]) plan.notMine++
@@ -186,15 +199,9 @@ export function planRestore(local: Db, backup: Backup, me: string): RestorePlan 
     }
     const bookId = bookAfter(reading.book_id)
     if (!bookId) continue
-    const other = held.get(bookId)
-    if (other && other !== reading.id) {
-      readings.set(reading.id, other)
-      continue
-    }
-    if (take('readings', { ...reading, book_id: bookId })) {
-      readings.set(reading.id, reading.id)
-      held.set(bookId, reading.id)
-    }
+    const other = alive(local.readings[reading.id]) ? undefined : standIn(reading, bookId)
+    if (other) readings.set(reading.id, other.id)
+    else if (take('readings', { ...reading, book_id: bookId })) readings.set(reading.id, reading.id)
   }
   const readingAfter = (id: string) => readings.get(id) ?? (alive(local.readings[id]) && local.readings[id].user_id === me ? id : undefined)
 

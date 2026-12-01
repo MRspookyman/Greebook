@@ -69,7 +69,12 @@ export function create(): Remote {
       if (error) throw failure(error, error.status)
     },
     async signOut() {
-      await supabase.auth.signOut()
+      const { error } = await supabase.auth.signOut()
+      if (!error) return
+      // It couldn't be closed everywhere (no network, most likely). This phone can still forget its own, which
+      // doesn't need the server, whatever it answers.
+      const local = await supabase.auth.signOut({ scope: 'local' })
+      if (keptUser(storageKey)) throw failure(local.error ?? error)
     },
     async signUp(email, password) {
       const { data, error } = await supabase.auth.signUp({ email, password })

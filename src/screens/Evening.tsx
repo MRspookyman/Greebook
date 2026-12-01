@@ -8,7 +8,7 @@ import { comesBack, ORDINALS, readingAgain } from '@/lib/reread'
 import { fmtAgo, putRecallAway, recallFor, recallPutAway, type Recall } from '@/lib/recall'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
-import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, live, minutesTonight, pausedOvernight, waxAfter } from '@/lib/model'
+import { burnedMs, candleForgotten, currentReading, fmtProgress, isBurning, isPaused, isReading, live, minutesTonight, pausedOvernight, waxAfter } from '@/lib/model'
 import { capital, fmtDay, fmtMinutes, fmtSince, greeting, nightOf, whichNight } from '@/lib/time'
 import type { Reading } from '@/lib/types'
 import { usePeople, useNow, useWink } from '@/session'
@@ -97,6 +97,9 @@ export function Evening() {
   const burning = isBurning(me, now)
   const paused = isPaused(me, now)
   const theirsLit = isBurning(partner, now)
+  // A candle left burning (for hours, or since another night) is not someone reading.
+  const theirsForgotten = candleForgotten(partner, now)
+  const theirsReading = isReading(db, partner, now)
   const theirsPaused = isPaused(partner, now) && !pausedOvernight(partner, now)
 
   const leaveNow = () => farewell && navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
@@ -221,7 +224,7 @@ export function Evening() {
 
   const myWax = out ? out.wax : burnedWax
   const alight = !out && burning
-  const theirWax = waxAfter(minutesTonight(sessions, partner, tonight, now))
+  const theirWax = theirsForgotten ? 0 : waxAfter(minutesTonight(sessions, partner, tonight, now))
   const sendWink = () => {
     setWinksSent((n) => n + 1)
     wink.send()
@@ -255,8 +258,8 @@ export function Evening() {
               ref={theirsRef}
               type="button"
               className="relative -mr-2 mb-1 rounded-[14px] opacity-90"
-              disabled={!(alight && theirsLit)}
-              aria-label={theirsLit ? `La vela de ${partner.name}. Mandarle un guiño` : `La vela de ${partner.name}, apagada`}
+              disabled={!(alight && theirsReading)}
+              aria-label={`La vela de ${partner.name}${theirsReading ? '. Mandarle un guiño' : theirsLit ? ', encendida hace rato' : ', apagada'}`}
               onClick={sendWink}
             >
               <Candle color={partner.color} lit={theirsLit} paused={theirsPaused} wax={theirWax} size={62} lean={1} tremble={wink.received} />
@@ -303,13 +306,13 @@ export function Evening() {
                 {forgotten && <p className="mt-4 text-[17px] text-flame-ink">¿Te dejaste la vela encendida? Apágala y apunta lo que leíste de verdad.</p>}
                 {!forgotten && overnight && <p className="mt-4 text-[17px] text-flame-ink">La velada {whichNight(overnight, tonight)} se quedó en pausa. Guárdala en su noche y enciende otra vela para seguir leyendo.</p>}
                 {!forgotten && paused && !overnight && <p className="mt-4 text-[17px] text-flame-ink">El tiempo está parado. Retómala cuando vuelvas al libro.</p>}
-                {!forgotten && !paused && partner && !theirsLit && emberCaught(me, partner, now) && (
+                {!forgotten && !paused && partner && !theirsReading && emberCaught(me, partner, now) && (
                   <p className="mt-4 text-[17px] text-flame-ink">Tu vela ha prendido con la lumbre de {partner.name}.</p>
                 )}
-                {!forgotten && !paused && partner && theirsLit && (
+                {!forgotten && !paused && partner && theirsReading && (
                   <p className="mt-4 text-[17px] text-flame-ink">{partner.name} también está leyendo. Toca su vela para un guiño.</p>
                 )}
-                {again && !reminder && !forgotten && !paused && !(partner && (theirsLit || emberCaught(me, partner, now))) && (
+                {again && !reminder && !forgotten && !paused && !(partner && (theirsReading || emberCaught(me, partner, now))) && (
                   <p className="quiet mt-4 text-[17px]">Es tu {ORDINALS[again.before] ?? 'enésima'} vez con este libro.</p>
                 )}
                 {reminder && (
@@ -446,7 +449,8 @@ function Snuff({ reading, litAt, burned, forgotten, night, onDone }: { reading: 
     // Before the bookmark moves: it is then that they are still ahead.
     const then = comesBack(db, reading, reading.position, position).map((slip) => slip.id)
     const saved = saveEvening({ reading, position, minutes, place, startedAt: litAt })
-    if (position >= reading.total) finishReading(reading, reading.rating, night ?? undefined)
+    // Finished the night it was read, even if the candle was put out on another.
+    if (position >= reading.total) finishReading(reading, reading.rating, saved.day)
     onDone({
       ...(night ? { night } : {}),
       bookId: reading.book_id,

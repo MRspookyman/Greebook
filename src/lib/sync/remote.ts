@@ -36,6 +36,7 @@ export interface Remote {
   userId(): Promise<string | null>
   onAuth(listener: (userId: string | null) => void): () => void
   signIn(email: string, password: string): Promise<void>
+  /** Also without network: then it is only closed on this phone. Fails if this phone still keeps the session. */
   signOut(): Promise<void>
   /** Creates an account. False when the server wants the email confirmed before letting you in. */
   signUp(email: string, password: string): Promise<boolean>

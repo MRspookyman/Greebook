@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { Link, useNavigate } from 'react-router'
 import { chooseCandle, lightCandle, markNext, openBook, placeBookmark, removeBookmark, restoreReading } from '@/lib/actions'
 import {
-  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isNext, isPaused, matchesText, pausedOvernight, sortViews, live, nightstand, pile, burnedMs, progressOf, shelves, standGroups,
+  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isNext, isPaused, isReading, matchesText, pausedOvernight, sortViews, live, nightstand, pile, burnedMs, progressOf, shelves, standGroups, starsOf, withArticle,
   minutesTonight, waxAfter, type BookView, type ShelfOrder, type Whose,
 } from '@/lib/model'
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
@@ -86,8 +86,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     return reading ? db.books[reading.book_id] : undefined
   }
   const theirBook = bookOf(partner)
-  /** They are reading now: a flame that is not a forgotten one, on a book that is still there. */
-  const theirsReading = theirsLit && !theirsForgotten && !!theirBook
+  const theirsReading = isReading(db, partner, now)
 
   // What is behind the candles: this year's stars, the weather in my city, and the season.
   const partnerId = partner?.id ?? null
@@ -232,26 +231,34 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
     else chooseCandle(view.mine)
     toast('Tu vela es ahora para este libro')
   }
-  const ribbons = (view: BookView, wanted: (status?: string) => boolean): string[] => [
-    ...(wanted(view.theirs?.status) ? ['var(--you)'] : []),
-    ...(wanted(view.mine?.status) ? ['var(--me)'] : []),
+  /** Finished once, it keeps its ribbon on the shelf even while it is read again. */
+  const ribbons = (view: BookView, status: 'terminado' | 'pendiente'): string[] => [
+    ...(heldBy(view, 'tu', status) ? ['var(--you)'] : []),
+    ...(heldBy(view, 'yo', status) ? ['var(--me)'] : []),
   ]
+  /** The stars each of you gave it. */
+  const given = (view: BookView) => ({ mine: starsOf(view, 'mine'), theirs: starsOf(view, 'theirs') })
   const wear = useMemo(() => (section === 'estanteria' ? wearOfAll(db, views, me.id) : null), [section, db, views, me.id])
-  const item = (wanted: (status?: string) => boolean) => (view: BookView): ShelfItem => ({
-    book: view.book,
-    wear: wear?.get(view.book.id),
-    ribbons: ribbons(view, wanted),
-    // The stars each one gave it, mine first; looking at one person's books, only theirs.
-    ratings: [
-      ...(view.mine?.rating && whose !== 'tu' ? [{ color: 'var(--me)', stars: view.mine.rating }] : []),
-      ...(view.theirs?.rating && whose !== 'yo' ? [{ color: 'var(--you)', stars: view.theirs.rating }] : []),
-    ],
-  })
+  /** A finished book on the shelf. */
+  const item = (view: BookView): ShelfItem => {
+    const { mine, theirs } = given(view)
+    return {
+      book: view.book,
+      wear: wear?.get(view.book.id),
+      ribbons: ribbons(view, 'terminado'),
+      // The stars each one gave it, mine first; looking at one person's books, only theirs.
+      ratings: [
+        ...(mine && whose !== 'tu' ? [{ color: 'var(--me)', stars: mine }] : []),
+        ...(theirs && whose !== 'yo' ? [{ color: 'var(--you)', stars: theirs }] : []),
+      ],
+    }
+  }
   const open = (book: Book) => navigate(`/libro/${book.id}`)
   const shelfView = useShelfView()
   /** The book pulled halfway out of the shelf to look at its cover. */
   const [peeked, setPeek] = useState<BookView | null>(null)
   const peek = (peeked && views.find((view) => view.book.id === peeked.book.id)) ?? null
+  const peekGiven = peek && given(peek)
   const peekReview = peek ? reviewsOf(db, peek.book.id).findLast((slip) => slip.user_id === me.id)?.body : null
   /** What there is to leaf through in it. */
   const peekStops = peek ? stopsOf(db, peek.book.id, peek.mine ?? peek.theirs) : []
@@ -295,7 +302,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       : reading.status === 'terminado'
         ? second ? 'lo has leído' : 'lo ha leído'
         : reading.status === 'leyendo'
-          ? `${second ? 'vas' : 'va'} por la ${fmtPosition(reading)}`
+          ? `${second ? 'vas' : 'va'} por ${withArticle(fmtPosition(reading))}`
           : reading.status === 'pendiente'
             ? isNext(reading) ? `lo ${second ? 'leerás' : 'leerá'} a continuación` : `${second ? 'lo tienes' : 'lo tiene'} por leer`
             : `${second ? 'lo dejaste' : 'lo dejó'} a medias`
@@ -312,7 +319,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
       archive={!first}
       controls={first ? <ShelfViewSwitch view={shelfView} /> : undefined}
     >
-      <Shelf items={books.map(item((s) => s === 'terminado'))} onOpen={take} view={shelfView} />
+      <Shelf items={books.map(item)} onOpen={take} view={shelfView} />
       {!searching && whose === 'todos' && (
         <Link to={`/carta/${year}`} className="shelf-letter">
           <Paper size={17} />
@@ -698,7 +705,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
           <ShelfCabinet id="estanteria:leidos" title="Leídos" open={searching}
             summary={<>{together.length === 1 ? 'un libro' : `${together.length} libros`} · {order === 'titulo' ? 'por título' : order === 'autor' ? 'por autor' : 'de más a menos estrellas'}</>}
             controls={<ShelfViewSwitch view={shelfView} />}>
-            <Shelf items={together.map(item(s => s === 'terminado'))} onOpen={take} view={shelfView} />
+            <Shelf items={together.map(item)} onOpen={take} view={shelfView} />
           </ShelfCabinet>
         )}
         {!together && years[0] && yearShelf(years[0], true)}
@@ -708,7 +715,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
           partner={partner}
           searching={searching}
           view={shelfView}
-          item={(view) => ({ book: view.book, ribbons: ribbons(view, (s) => s === 'pendiente'), wear: wear?.get(view.book.id) })}
+          item={(view) => ({ book: view.book, ribbons: ribbons(view, 'pendiente'), wear: wear?.get(view.book.id) })}
           onTake={setPeek}
         />
 
@@ -825,10 +832,10 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
                 </p>
               )}
             </div>
-            {(peek.mine?.rating || peek.theirs?.rating) && (
+            {(peekGiven?.mine || peekGiven?.theirs) && (
               <p className="flex items-center gap-4 text-[16px]">
-                {peek.mine?.rating ? <span className="flex items-center gap-1.5"><Wax who="me" /> {peek.mine.rating}★</span> : null}
-                {peek.theirs?.rating ? <span className="flex items-center gap-1.5"><Wax who="you" /> {peek.theirs.rating}★</span> : null}
+                {peekGiven.mine ? <span className="flex items-center gap-1.5"><Wax who="me" /> {peekGiven.mine}★</span> : null}
+                {peekGiven.theirs ? <span className="flex items-center gap-1.5"><Wax who="you" /> {peekGiven.theirs}★</span> : null}
               </p>
             )}
             {peekReview && <p className="line-clamp-4 text-left text-[16.5px] leading-snug italic">«{peekReview}»</p>}

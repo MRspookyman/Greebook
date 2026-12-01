@@ -1,16 +1,16 @@
 import {
-  AUTHOR_MAX, NAME_MAX, SLIP_MAX, THING_WORDS_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
+  AUTHOR_MAX, NAME_MAX, PAGES_MAX, SLIP_MAX, THING_WORDS_MAX, TITLE_MAX, isbnOrNull, minutesOrNull, pagesOrNull, placeOrNull, ratingOrNull, totalWithin, yearOrNull,
 } from './limits'
 import { canLeaveEmber, emberWaiting } from './ember'
 import { marksOf, serverHasGlass, toMark, withMark, type Point } from './glass'
 import { fractionOf } from './lock'
-import { currentReading, isLit, live, pausedOvernight, serverKnows } from './model'
+import { burnedMs, candleForgotten, currentReading, isLit, live, pausedOvernight, serverKnows } from './model'
 import { isCover } from './photo'
 import { enqueue, forgetRow, getDb, getMe, keep, patch, save } from './sync/store'
-import { isoDate, minutesBetween, nightOf, parseDay } from './time'
-import type { Book, City, Color, Reading, Session, Slip, SlipKind, Status, Thing, Unit } from './types'
+import { minutesBetween, nightOf, parseDay } from './time'
+import type { Book, City, Color, Profile, Reading, Session, Slip, SlipKind, Status, Thing, Unit } from './types'
 import { litSpans, pausedSpans, resumedSpans, spansSoFar, trimSpans } from './together'
-import { beganAt, neighbours, reachesBookmark } from './thread'
+import { beganAt, neighbours, reachesBookmark, stillInPages } from './thread'
 import { recentSky } from './weather'
 
 /** Everything the two of you can *do*. Each is a local write; the store takes care of the server. */
@@ -118,10 +118,49 @@ export function resumeCandle() {
   })
 }
 
-/** A bookmark leaving the nightstand must not leave its candle burning. */
+/** A bookmark taken away must not leave its candle burning. */
 function snuffForReading(reading: Reading) {
   const me = getDb().profiles[getMe()]
   if (me?.candle_reading_id === reading.id && me.candle_lit_at) snuffCandle()
+}
+
+/** The candle a bookmark had when it left the nightstand, so «Deshacer» can put it back. */
+export interface LeftCandle {
+  candle: Pick<Profile, 'candle_lit_at' | 'candle_reading_id' | 'candle_paused_at' | 'candle_spans'>
+  /** The evening it burned, unless nobody knows how long was read. */
+  saved: Session | null
+}
+
+/**
+ * A bookmark leaving the nightstand with its candle lit: it goes out, and what it burned is saved as an evening.
+ * Not for a forgotten one (nobody knows how long was read) or one just lit. `finished`: the night the book was
+ * finished on; the evening of that night reaches the end, and any other ends where it was.
+ */
+function closeEvening(reading: Reading, finished?: string): LeftCandle | null {
+  const db = getDb()
+  const me = db.profiles[getMe()]
+  const litAt = me?.candle_lit_at
+  if (!litAt || me.candle_reading_id !== reading.id) return null
+  const now = Date.now()
+  const burned = burnedMs(me, now)
+  const candle: LeftCandle['candle'] = {
+    candle_lit_at: litAt,
+    candle_reading_id: reading.id,
+    candle_paused_at: me.candle_paused_at ?? null,
+    ...(serverHasGlass(me) ? { candle_spans: me.candle_spans ?? null } : {}),
+  }
+  if (burned < 60_000 || candleForgotten(me, now)) {
+    snuffCandle()
+    return { candle, saved: null }
+  }
+  const here = db.readings[reading.id] ?? reading
+  const night = nightOf(new Date(litAt))
+  // Paused since another night, what was written down after it keeps its pages.
+  const after = pausedOvernight(me, now)
+    ? neighbours(live(db.sessions).filter((s) => s.reading_id === reading.id), { started_at: litAt, created_at: nowIso() }).after
+    : undefined
+  const position = after ? after.from_pos : finished === night ? here.total : here.position
+  return { candle, saved: saveEvening({ reading: here, position, minutes: burned / 60_000, place: null, startedAt: litAt }) }
 }
 
 export interface Evening {
@@ -143,7 +182,7 @@ const eveningOf = (day: string) => {
   return at.toISOString()
 }
 
-/** Saves a «velada» and moves the bookmark. Blows the candle out if it was burning. */
+/** Saves a «velada» and moves the bookmark. Blows the candle out if it was burning for this book. */
 export function saveEvening({ reading, position: wanted, minutes, place, startedAt, day }: Evening): Session {
   const position = Math.max(0, Math.min(reading.total, Math.round(wanted)))
   const now = new Date()
@@ -188,9 +227,11 @@ export function saveEvening({ reading, position: wanted, minutes, place, started
     // Started no later than the earliest evening with it.
     started_on: reading.started_on && reading.started_on <= session.day ? reading.started_on : session.day,
   })
-  // Writing down a past night leaves tonight's candle as it is; tonight's, one still to be saved from another night.
+  // Writing down a past night leaves tonight's candle as it is; tonight's, one for another book or one still to
+  // be saved from another night.
   const candle = getDb().profiles[getMe()]
-  if (!past && candle?.candle_lit_at && (startedAt || !pausedOvernight(candle, now.getTime()))) snuffCandle()
+  const its = candle?.candle_reading_id === reading.id && !pausedOvernight(candle, now.getTime())
+  if (!past && candle?.candle_lit_at && (startedAt || its)) snuffCandle()
   return session
 }
 
@@ -215,9 +256,11 @@ export interface EveningFix {
 export function editSession(session: Session, { position, minutes, place, day }: EveningFix) {
   const db = getDb()
   const reading = db.readings[session.reading_id]
-  const to = Math.max(0, Math.min(reading?.total ?? position, Math.round(position)))
   const moved = day && day !== session.day ? { day, started_at: eveningOf(day) } : null
   const evenings = live(db.sessions).filter((s) => s.reading_id === session.reading_id)
+  // Where it ended may be past the end of how the book is counted now: correcting something else must not cut it.
+  const apart = !reading || stillInPages(evenings, reading).has(session.id)
+  const to = Math.max(0, Math.min(apart ? PAGES_MAX : Math.max(reading.total, session.to_pos), Math.round(position)))
   const { before, after } = neighbours(evenings, session)
   // Put on another side of its neighbours, what each of them read is left as it was.
   const there = moved ? neighbours(evenings, { ...session, ...moved }) : { before, after }
@@ -398,7 +441,7 @@ export interface AlreadyStarted {
 export function placeBookmark(book: Book, { status, unit, total: wanted, finishedYear, already }: Placement): Reading {
   const total = unit === 'porcentaje' ? 100 : totalWithin(wanted)
   const me = getMe()
-  const today = isoDate(new Date())
+  const today = nightOf(new Date())
   const year = yearOrNull(finishedYear)
   const existing = currentReading(getDb(), me, book.id)
   const stamp = nowIso()
@@ -436,39 +479,50 @@ export function markNext(reading: Reading, next: boolean) {
 }
 
 /**
- * From the pile (or back from the shelf) onto the nightstand. A finished book is read again from the start
- * with a new bookmark: the finished reading stays as it was, on the shelf of the year it was read, with its
- * evenings and its stars. Returns the reading that is now open.
+ * A new bookmark, at the start of a finished book: the finished reading stays as it was, on the shelf of the
+ * year it was read, with its evenings and its stars.
+ */
+function bookmarkAgain(finished: Reading, changes: Pick<Reading, 'status' | 'started_on'> & Partial<Pick<Reading, 'position'>>): Reading {
+  const stamp = nowIso()
+  const again: Reading = {
+    id: uid(),
+    user_id: finished.user_id,
+    book_id: finished.book_id,
+    unit: finished.unit,
+    total: finished.total,
+    position: 0,
+    finished_on: null,
+    rating: null,
+    next_at: null,
+    created_at: stamp,
+    updated_at: stamp,
+    deleted_at: null,
+    ...changes,
+  }
+  save('readings', again)
+  return again
+}
+
+/**
+ * From the pile (or back from the shelf) onto the nightstand. A finished book is read again with a new bookmark
+ * (see `bookmarkAgain`). Returns the reading that is now open.
  */
 export function openBook(reading: Reading, already?: AlreadyStarted): Reading {
-  const today = isoDate(new Date())
+  const today = nightOf(new Date())
   if (reading.status === 'terminado') {
-    const stamp = nowIso()
-    const again: Reading = {
-      id: uid(),
-      user_id: reading.user_id,
-      book_id: reading.book_id,
-      unit: reading.unit,
-      total: reading.total,
-      position: already ? Math.min(reading.total, already.position) : 0,
+    return bookmarkAgain(reading, {
       status: 'leyendo',
+      position: already ? Math.min(reading.total, already.position) : 0,
       started_on: already ? already.startedOn : today,
-      finished_on: null,
-      rating: null,
-      next_at: null,
-      created_at: stamp,
-      updated_at: stamp,
-      deleted_at: null,
-    }
-    save('readings', again)
-    return again
+    })
   }
   const changes = {
     status: 'leyendo' as const,
     next_at: null,
     started_on: already ? already.startedOn : (reading.started_on ?? today),
     finished_on: null,
-    position: already ? Math.min(reading.total, already.position) : reading.position,
+    // At the very end there is nothing left to read: it had been finished before, and it begins again.
+    position: already ? Math.min(reading.total, already.position) : reading.position < reading.total ? reading.position : 0,
   }
   patch('readings', reading.id, changes)
   return { ...reading, ...changes }
@@ -479,16 +533,51 @@ export function moveBookmark(reading: Reading, position: number) {
   patch('readings', reading.id, { position: Math.max(0, Math.min(reading.total, position)) })
 }
 
-export function resizeReading(reading: Reading, unit: Unit, wanted: number) {
-  const total = unit === 'porcentaje' ? 100 : totalWithin(wanted)
-  const position = Math.round(fractionOf(reading.position, reading.total) * total)
-  patch('readings', reading.id, { unit, total, position: Math.min(total, position) })
+/** What resizeReading changed, as it was and as it left it: the pages don't come back exact from a %. */
+export interface Resized {
+  reading: Record<'was' | 'now', Pick<Reading, 'id' | 'unit' | 'total' | 'position'>>
+  evenings: Array<Record<'was' | 'now', Pick<Session, 'id' | 'from_pos' | 'to_pos'>>>
 }
 
-/** Closes the book: it goes to the shelf. */
-export function finishReading(reading: Reading, rating: number | null, day?: string) {
-  snuffForReading(reading)
+/**
+ * Changes how a book is counted. The bookmark stays at the same point of the book, and between pages and % so do
+ * its evenings. With other pages, they keep the ones that were written down.
+ */
+export function resizeReading(reading: Reading, unit: Unit, wanted: number): Resized {
+  const total = unit === 'porcentaje' ? 100 : totalWithin(wanted)
+  const moved = (position: number) => Math.min(total, Math.round(fractionOf(position, reading.total) * total))
+  const evenings = live(getDb().sessions).filter((s) => s.reading_id === reading.id)
+  const apart = stillInPages(evenings, reading)
+  const resized: Resized = {
+    reading: {
+      was: { id: reading.id, unit: reading.unit, total: reading.total, position: reading.position },
+      now: { id: reading.id, unit, total, position: moved(reading.position) },
+    },
+    evenings: (unit === reading.unit ? [] : evenings)
+      .filter(({ id }) => !apart.has(id))
+      .map(({ id, from_pos, to_pos }) => ({ was: { id, from_pos, to_pos }, now: { id, from_pos: moved(from_pos), to_pos: moved(to_pos) } })),
+  }
+  patch('readings', reading.id, resized.reading.now)
+  for (const { now } of resized.evenings) patch('sessions', now.id, now)
+  return resized
+}
+
+/** Counts the book as before again, with its exact pages, unless it has been changed since. */
+export function restoreSize({ reading, evenings }: Resized) {
+  const db = getDb()
+  const here = db.readings[reading.now.id]
+  if (!here || here.unit !== reading.now.unit || here.total !== reading.now.total || here.position !== reading.now.position) return
+  patch('readings', here.id, reading.was)
+  for (const { was, now } of evenings) {
+    const evening = db.sessions[now.id]
+    if (evening?.from_pos === now.from_pos && evening.to_pos === now.to_pos) patch('sessions', now.id, was)
+  }
+}
+
+/** Closes the book: it goes to the shelf, and its candle, if it was lit, leaves its evening. */
+export function finishReading(reading: Reading, rating: number | null, day?: string): LeftCandle | null {
   const finished = day ?? nightOf(new Date())
+  const left = closeEvening(reading, finished)
   const started = getDb().readings[reading.id]?.started_on
   patch('readings', reading.id, {
     status: 'terminado',
@@ -499,20 +588,29 @@ export function finishReading(reading: Reading, rating: number | null, day?: str
     rating: ratingOrNull(rating),
   })
   enqueue({ id: uid(), kind: 'notify', what: 'final', ref: reading.id })
+  return left
 }
 
 export function rateReading(reading: Reading, rating: number | null) {
   patch('readings', reading.id, { rating: ratingOrNull(rating) })
 }
 
-export function dropReading(reading: Reading) {
-  patch('readings', reading.id, { status: 'dejado' })
-  snuffForReading(reading)
+export function dropReading(reading: Reading): LeftCandle | null {
+  const left = closeEvening(reading)
+  // A book that is no longer finished has no day on the shelf.
+  patch('readings', reading.id, { status: 'dejado', ...(reading.status === 'terminado' ? { finished_on: null } : {}) })
+  return left
 }
 
-export function shelveForLater(reading: Reading) {
-  snuffForReading(reading)
+/** To the pile. A finished book waits there to be read again, with a new bookmark (see `bookmarkAgain`). */
+export function shelveForLater(reading: Reading): LeftCandle | null {
+  if (reading.status === 'terminado') {
+    bookmarkAgain(reading, { status: 'pendiente', started_on: null })
+    return null
+  }
+  const left = closeEvening(reading)
   patch('readings', reading.id, { status: 'pendiente' })
+  return left
 }
 
 /** Corrects when a finished reading began (if that is known) and ended. Nobody is told again. */
@@ -521,29 +619,35 @@ export function setDates(reading: Reading, started: string | null, finished: str
   patch('readings', reading.id, { started_on: started, finished_on: finished })
 }
 
-/** Says how I have a book, from wherever: the four states lead to the same four moves. `day`: when it was finished. */
-export function setStatus(reading: Reading, status: Status, day?: string) {
-  if (status === reading.status) return
-  if (status === 'leyendo') openBook(reading)
-  else if (status === 'terminado') finishReading(reading, reading.rating, day)
-  else {
-    if (status === 'dejado') dropReading(reading)
-    else shelveForLater(reading)
-    // A book that is no longer finished has no day on the shelf.
-    if (reading.status === 'terminado') patch('readings', reading.id, { finished_on: null })
-  }
+/**
+ * Says how I have a book, from wherever: the four states lead to the same four moves. `day`: when it was
+ * finished. Returns the candle it had lit, if it left the nightstand with it.
+ */
+export function setStatus(reading: Reading, status: Status, day?: string): LeftCandle | null {
+  if (status === reading.status) return null
+  if (status === 'terminado') return finishReading(reading, reading.rating, day)
+  if (status === 'dejado') return dropReading(reading)
+  if (status === 'pendiente') return shelveForLater(reading)
+  openBook(reading)
+  return null
 }
 
-/** Puts a bookmark back exactly as it was, to undo a change of state. A reread begun since then goes away. */
-export function restoreReading(before: Reading) {
+/**
+ * Puts a bookmark back exactly as it was, to undo a change of state, with the candle it `left`. A reread begun
+ * since then goes away.
+ */
+export function restoreReading(before: Reading, left: LeftCandle | null = null) {
   const db = getDb()
+  if (left?.saved && !db.sessions[left.saved.id]?.deleted_at) removeSession(left.saved)
   for (const later of Object.values(db.readings)) {
     if (later.user_id === before.user_id && later.book_id === before.book_id && later.id !== before.id && !later.deleted_at && later.created_at > before.created_at) {
       removeBookmark(later)
     }
   }
-  const now = db.readings[before.id]
-  if (now) save('readings', { ...now, status: before.status, position: before.position, started_on: before.started_on, finished_on: before.finished_on, next_at: before.next_at ?? null })
+  const now = getDb().readings[before.id]
+  if (!now) return
+  save('readings', { ...now, status: before.status, position: before.position, started_on: before.started_on, finished_on: before.finished_on, next_at: before.next_at ?? null })
+  if (left && !getDb().profiles[getMe()]?.candle_lit_at) patch('profiles', getMe(), left.candle)
 }
 
 export function removeBookmark(reading: Reading) {

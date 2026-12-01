@@ -9,8 +9,8 @@ const LAST = 8
 /**
  * How fast this book is being read, in its own units (pages or %) a minute; null until it is known.
  *
- * Going back from the bookmark, each evening has to end where the next one began. Changing how a book is
- * counted converts its bookmark but not its evenings: those are in other units, and the thread breaks there.
+ * Going back from the bookmark, each evening has to end where the next one began. Where the thread breaks, the
+ * ones before may be in other units, or of an edition with other pages.
  * The middle value of them all, so one odd evening does not shift it.
  */
 export function paceOf(db: Db, reading: Reading): number | null {

@@ -432,7 +432,12 @@ async function once() {
     const before = local.db.profiles[user]?.partner_id ?? null
     local = {
       ...local,
-      db: mergePull(local.db, new Set([...local.dirty, ...local.held.map((held) => held.key)]), pulled),
+      db: mergePull(
+        local.db,
+        new Set([...local.dirty, ...local.held.map((held) => held.key)]),
+        pulled,
+        local.calls.filter((call) => call.kind === 'open'),
+      ),
       cursors: advance(local.cursors, pulled),
     }
     // Just paired: everything of theirs is older than my cursors. Start over to bring it all down.
@@ -489,8 +494,12 @@ export async function openStore(server: Remote, userId: string, onProblem: (mess
   else await sync()
 }
 
-export function closeStore({ wipe = false } = {}) {
-  const user = me
+/** Forgets a person's copy of everything on this device. Close the store first, or it would be saved again. */
+export async function wipeStore(userId: string) {
+  await del(storageKey(userId)).catch(() => {})
+}
+
+export function closeStore() {
   clearTimeout(saveTimer)
   clearTimeout(soon)
   clearTimeout(retry)
@@ -509,6 +518,5 @@ export function closeStore({ wipe = false } = {}) {
   local = fresh()
   status = calm
   shownHeld = local.held
-  if (wipe && user) void del(storageKey(user)).catch(() => {})
   emit()
 }

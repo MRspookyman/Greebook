@@ -157,6 +157,58 @@ describe('recuperar una copia', () => {
     expect((plan.rows[1].row as Slip).book_id).toBe('nuevo')
   })
 
+  describe('con relecturas', () => {
+    const first = reading('primera', 'yo', 'a', { status: 'terminado', position: 200, finished_on: '2024-05-01', rating: 5, created_at: '2024-04-01T10:00:00Z' })
+    const second = reading('segunda', 'yo', 'a', { position: 40, created_at: '2026-10-01T10:00:00Z' })
+    const copy = (readings: Reading[]) => {
+      const db = room()
+      db.books.a = book('a', 'yo')
+      for (const one of readings) db.readings[one.id] = one
+      db.sessions.s1 = session('s1', 'yo', 'primera')
+      db.sessions.s2 = session('s2', 'yo', 'segunda')
+      return db
+    }
+    const here = (...readings: Reading[]) => {
+      const db = room()
+      db.books.a = book('a', 'yo')
+      for (const one of readings) db.readings[one.id] = one
+      return db
+    }
+    /** «segunda», «s1→primera»: what would be written, apart from the book. */
+    const restored = (local: Db, from: Db) =>
+      planRestore(local, makeBackup(from, 'yo'), 'yo')
+        .rows.filter(({ table }) => table !== 'books')
+        .map(({ table, row }) => (table === 'sessions' ? `${row.id}→${(row as Session).reading_id}` : row.id))
+    const all = ['primera', 'segunda', 's1→primera', 's2→segunda']
+
+    it('vuelven todas, cada una con sus veladas, vengan en el orden que vengan', () => {
+      expect(restored(room(), copy([first, second]))).toEqual(all)
+      expect(restored(room(), copy([second, first]))).toEqual(all)
+      const plan = planRestore(room(), makeBackup(copy([second, first]), 'yo'), 'yo')
+      expect(plan.rows.find(({ row }) => row.id === 'primera')?.row).toMatchObject({ status: 'terminado', finished_on: '2024-05-01', rating: 5 })
+      expect(plan.missing).toMatchObject({ readings: 2, sessions: 2 })
+    })
+
+    it('si solo falta una velada, vuelve a su lectura; si falta una lectura, no se mezcla con la otra', () => {
+      const local = copy([first, second])
+      delete local.sessions.s1
+      expect(restored(local, copy([first, second]))).toEqual(['s1→primera'])
+      expect(restored(here(second), copy([first, second]))).toEqual(['primera', 's1→primera', 's2→segunda'])
+      expect(restored(here(first), copy([first, second]))).toEqual(['segunda', 's1→primera', 's2→segunda'])
+    })
+
+    it('la abierta de nuevo después ocupa el sitio de la abierta, no el de la terminada', () => {
+      const again = reading('nueva', 'yo', 'a', { created_at: '2026-11-01T10:00:00Z' })
+      expect(restored(here(again), copy([second, first]))).toEqual(['primera', 's1→primera', 's2→nueva'])
+    })
+
+    it('una terminada que se volvió a apuntar ese año no se repite; la de otro año es otra lectura', () => {
+      const added = (finished_on: string) => here(reading('a mano', 'yo', 'a', { status: 'terminado', finished_on, created_at: '2026-11-01T10:00:00Z' }))
+      expect(restored(added('2024-12-31'), copy([first, second]))).toEqual(['segunda', 's1→a mano', 's2→segunda'])
+      expect(restored(added('2025-12-31'), copy([first]))).toEqual(['primera', 's1→primera'])
+    })
+  })
+
   it('una copia de otra cuenta se nota, y de ella no se recupera nada de esa persona', () => {
     const copy = emptyDb()
     copy.books.a = book('a', 'ella')

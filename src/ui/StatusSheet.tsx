@@ -6,12 +6,13 @@ import { DayField } from './DayField'
 import { Sheet } from './Sheet'
 import { toast } from './toast'
 
-const CHOICES: Array<{ status: Status; title: string; detail: string; done: string }> = [
-  { status: 'leyendo', title: 'Lo estoy leyendo', detail: 'En la mesita.', done: 'Está en la mesita' },
+const CHOICES: Array<{ status: Status; title: string; detail: string; /** Said of a finished book. */ again?: string; done: string }> = [
+  { status: 'leyendo', title: 'Lo estoy leyendo', detail: 'En la mesita.', again: 'Vuelve a la mesita, desde el principio.', done: 'Está en la mesita' },
   {
     status: 'pendiente',
     title: 'Para más adelante',
     detail: 'A la pila de por leer.',
+    again: 'A la pila, para volver a leerlo. Sigue también en la estantería.',
     done: 'Guardado para más adelante',
   },
   {
@@ -55,8 +56,8 @@ function Choices({ reading, onClose, onChanged }: Pick<Props, 'onClose' | 'onCha
   const [when, setWhen] = useState(false)
   const change = ({ status, done }: (typeof CHOICES)[number]) => {
     onClose()
-    setStatus(reading, status, status === 'terminado' ? day : undefined)
-    toast(done, { label: 'Deshacer', run: () => restoreReading(reading) })
+    const left = setStatus(reading, status, status === 'terminado' ? day : undefined)
+    toast(left?.saved ? `Velada guardada. ${done}` : done, { label: 'Deshacer', run: () => restoreReading(reading, left) })
     onChanged?.(status)
   }
   if (when) {
@@ -103,9 +104,7 @@ function Choices({ reading, onClose, onChanged }: Pick<Props, 'onClose' | 'onCha
             <span>
               <span className="block text-[18px] leading-tight">{choice.title}</span>
               <span className="quiet block text-[15px]">
-                {choice.status === 'leyendo' && reading.status === 'terminado'
-                  ? 'Vuelve a la mesita, desde el principio.'
-                  : choice.detail}
+                {reading.status === 'terminado' ? (choice.again ?? choice.detail) : choice.detail}
               </span>
             </span>
           </button>

@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { editSlip, leaveSlip, removeSlip } from '@/lib/actions'
+import { draftName, draftOf, keepDraft } from '@/lib/drafts'
+import { getMe } from '@/lib/sync/store'
 import type { Book, Profile, Reading, Slip } from '@/lib/types'
 
 interface Props {
@@ -18,12 +20,20 @@ interface Props {
 
 /**
  * Writing a note in a book: about a page, a passage, a sentence you copy, or the whole book. It can be for the
- * other one or for yourself; both of you can always read it.
+ * other one or for yourself; both of you can always read it. Closed before saving, it is still there on coming back.
  */
 export function WriteSlip({ book, mine, partner, review: asked = false, beside, editing, onDone }: Props) {
   const review = asked || (!!editing && editing.at == null)
-  const [body, setBody] = useState(editing?.body ?? '')
-  const [page, setPage] = useState(beside != null ? String(beside) : mine && mine.position > 0 ? String(mine.position) : '')
+  const me = getMe()
+  const kept = editing ? draftName.edit(me, editing.id) : review ? draftName.review(me, book.id) : draftName.note(me, book.id, beside)
+  const [draft, setDraft] = useState(() => draftOf(kept))
+  const blank = {
+    body: editing?.body ?? '',
+    page: beside != null ? String(beside) : mine && mine.position > 0 ? String(mine.position) : '',
+    hidden: !!editing?.hidden,
+  }
+  const [body, setBody] = useState(draft?.body ?? blank.body)
+  const [page, setPage] = useState(draft?.page ?? blank.page)
   const [confirming, setConfirming] = useState(false)
   const percent = mine?.unit === 'porcentaje'
   const total = mine?.total ?? book.pages ?? 0
@@ -31,7 +41,21 @@ export function WriteSlip({ book, mine, partner, review: asked = false, beside, 
   const placed = !review && page !== '' && number >= 0 && (!total || number <= total)
   const invalidPage = !editing && !review && page !== '' && total > 0 && number > total
   const missingPage = !editing && !review && page === ''
-  const [hidden, setHidden] = useState(!!editing?.hidden)
+  const [hidden, setHidden] = useState(draft?.hidden ?? blank.hidden)
+  const unsaved = editing ? body !== blank.body || hidden !== blank.hidden : !!body.trim()
+  useEffect(() => {
+    keepDraft(kept, unsaved ? { body, page, hidden } : null)
+  }, [kept, unsaved, body, page, hidden])
+  const discard = () => {
+    setBody(blank.body)
+    setPage(blank.page)
+    setHidden(blank.hidden)
+    setDraft(null)
+  }
+  const done = () => {
+    keepDraft(kept, null)
+    onDone()
+  }
   // Hiding only makes sense with someone to hide it from and a page to wait for.
   const canHide = !review && !!partner && (editing ? editing.at != null : placed)
   const name = partner?.name ?? ''
@@ -49,11 +73,17 @@ export function WriteSlip({ book, mine, partner, review: asked = false, beside, 
     if (invalidPage || missingPage) return
     if (editing) editSlip(editing, body, hidden && canHide)
     else leaveSlip({ book, kind: 'nota', page: placed ? number : null, body, hidden: hidden && canHide })
-    onDone()
+    done()
   }
 
   return (
     <div className="flex flex-col gap-5">
+      {draft && (
+        <div className="-my-2 flex items-center justify-between gap-3">
+          <p className="quiet text-[15.5px]" role="status">{editing ? 'Tienes cambios sin guardar.' : 'Aquí sigue lo que dejaste a medias.'}</p>
+          <button type="button" className="btn btn-text -mr-2 flex-none" onClick={discard}>Descartar</button>
+        </div>
+      )}
       <div className="slip">
         <textarea
           className={`block min-h-[140px] w-full resize-none bg-transparent leading-[28px] outline-none placeholder:opacity-70 ${editing?.kind === 'cita' ? 'text-[19px] italic' : 'hand'}`}
@@ -121,7 +151,7 @@ export function WriteSlip({ book, mine, partner, review: asked = false, beside, 
               className="btn btn-text btn-danger"
               onClick={() => {
                 removeSlip(editing)
-                onDone()
+                done()
               }}
             >
               {review ? 'Sí, borrarla' : 'Sí, romperla'}

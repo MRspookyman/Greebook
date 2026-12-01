@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { openSlip, rateReading } from '@/lib/actions'
 import { fractionOf } from '@/lib/lock'
-import { fmtPosition, serverKnows, type BookView } from '@/lib/model'
+import { fmtPosition, serverKnows, withArticle, type BookView } from '@/lib/model'
 import { canSee, papersOf, reviewsOf, slipPlace, thingName, thingsOf } from '@/lib/slips'
 import type { Slip } from '@/lib/types'
 import { usePeople } from '@/session'
@@ -131,7 +131,7 @@ export function BookSlips({ view }: { view: BookView }) {
   const reading = mine?.status === 'leyendo' && myAt != null
   const here = papers.findIndex((slip) => reading && slip.at! > myAt!)
   const marker = mine && reading && papers.length > 0 && (
-    <li key="here" className="flex items-center gap-3 py-1 text-[13.5px] font-semibold tracking-[0.14em] uppercase" aria-label={`Vas por la ${fmtPosition(mine)}`}>
+    <li key="here" className="flex items-center gap-3 py-1 text-[13.5px] font-semibold tracking-[0.14em] uppercase" aria-label={`Vas por ${withArticle(fmtPosition(mine))}`}>
       <span className="h-px flex-1 bg-rule" />
       <Wax who="me" />
       <span className="quiet">Tú, {fmtPosition(mine)}</span>

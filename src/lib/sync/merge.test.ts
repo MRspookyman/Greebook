@@ -39,6 +39,15 @@ describe('sincronizar', () => {
     expect(next.slips.doblado.body).toBe('ya abierto')
   })
 
+  it('una nota abierta aquí sigue abierta, con su corazón, hasta que el servidor lo sepa', () => {
+    const theirs = (extra: Partial<Slip> = {}) => ({ ...slip('n', 'hola'), seen_at: null, loved: false, ...extra }) as Slip
+    const db = { ...emptyDb(), slips: { n: theirs({ seen_at: '2026-11-20', loved: true }) } }
+    const merged = (loved: boolean | null, row = theirs()) => mergePull(db, new Set(), { ...nothing, slips: [row] }, [{ slip: 'n', loved }, { slip: 'ya no está', loved }]).slips
+    expect(merged(true)).toEqual({ n: theirs({ seen_at: '2026-11-20', loved: true }) })
+    expect(merged(null, theirs({ seen_at: 'antes', loved: true })).n).toMatchObject({ seen_at: 'antes', loved: true })
+    expect(merged(false, theirs({ loved: true })).n.loved).toBe(false)
+  })
+
   it('una foto se queda mientras esté su papel, o mientras espere subir', () => {
     const photo = (id: string) => ({ id, user_id: 'yo', data: 'x', created_at: '', updated_at: '', deleted_at: null })
     const db = { ...emptyDb(), photos: { con: photo('con'), sin: photo('sin'), subiendo: photo('subiendo') } }

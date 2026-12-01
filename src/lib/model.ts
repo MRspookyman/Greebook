@@ -65,6 +65,14 @@ export function candleForgotten(person: Candle | null | undefined, now: number):
   return !person!.candle_paused_at && nightOf(new Date(person!.candle_lit_at!)) !== nightOf(new Date(now))
 }
 
+/** Whether someone is reading right now: a flame that is not a forgotten one, on a book that is still there. */
+export function isReading(db: Pick<Db, 'readings' | 'books'>, person: Profile | null | undefined, now: number): boolean {
+  if (!isBurning(person, now) || candleForgotten(person, now)) return false
+  const reading = db.readings[person?.candle_reading_id ?? '']
+  const book = reading && !reading.deleted_at ? db.books[reading.book_id] : undefined
+  return !!book && !book.deleted_at
+}
+
 /**
  * How long someone has read tonight, in minutes: the evenings already saved (as they were written down), plus
  * the one whose candle is burning now, if it belongs to tonight. A forgotten candle adds nothing: how much of
@@ -290,6 +298,9 @@ export function fmtProgress(reading: Pick<Reading, 'unit' | 'position' | 'total'
     : `página ${reading.position} de ${reading.total}`
 }
 
+/** A place in a book with its article: «la p. 142», «el 36 %». */
+export const withArticle = (place: string) => `${place.includes('%') ? 'el' : 'la'} ${place}`
+
 export const progressOf = (reading: Pick<Reading, 'position' | 'total'>) => fractionOf(reading.position, reading.total)
 
 /** Sessions newest first. */
@@ -323,13 +334,13 @@ export function unopened(slips: Slip[], me: string): Slip[] {
 /** How the finished shelf is ordered: by the year they were read (the default), or all together by something. */
 export type ShelfOrder = 'fecha' | 'titulo' | 'autor' | 'puntuacion'
 
-/**
- * The stars a book shows for that filter: theirs when looking at their books, otherwise mine, or theirs if I
- * gave none. Read more than once, the stars of the last time it was finished.
- */
+/** The stars one of you gave a book. Read more than once, those of the last time it was finished. */
+export const starsOf = (view: BookView, who: 'mine' | 'theirs'): number | null => (lastFinished(view, who) ?? view[who])?.rating ?? null
+
+/** The stars a book shows for that filter: theirs when looking at their books, otherwise mine, or theirs if I gave none. */
 export function ratingOf(view: BookView, whose: Whose = 'todos'): number | null {
-  const mine = (lastFinished(view, 'mine') ?? view.mine)?.rating ?? null
-  const theirs = (lastFinished(view, 'theirs') ?? view.theirs)?.rating ?? null
+  const mine = starsOf(view, 'mine')
+  const theirs = starsOf(view, 'theirs')
   if (whose === 'tu') return theirs
   if (whose === 'yo') return mine
   return mine ?? theirs

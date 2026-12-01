@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   editBook, markNext, editSession, finishReading, leaveSlip, lightCandle, openBook, placeBookmark, rateReading, removeBook,
-  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, saveEvening, setDates,
+  removeBookmark, removeSession, resizeReading, restoreBook, restoreBookmark, restoreReading, restoreSession, restoreSize, saveEvening, setDates,
 } from '@/lib/actions'
-import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally } from '@/lib/model'
+import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally, withArticle } from '@/lib/model'
+import { draftName, draftOf, keepDraft } from '@/lib/drafts'
 import { PAGES_MAX } from '@/lib/limits'
 import { ORDINALS } from '@/lib/reread'
 import { stopsOf } from '@/lib/slips'
+import { stillInPages } from '@/lib/thread'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { fmtDay, fmtMinutes, nightOf } from '@/lib/time'
 import type { Book, Reading, Session, Unit } from '@/lib/types'
@@ -57,6 +59,11 @@ export function BookPage() {
     const readings = new Set([view?.mine, view?.theirs, ...(view?.myPast ?? []), ...(view?.theirPast ?? [])].map((r) => r?.id))
     return live(db.sessions).filter((s) => readings.has(s.reading_id))
   }, [db.sessions, view])
+  /** The evenings in pages of a book now counted by %. */
+  const inPages = useMemo(() => {
+    const ids = new Set(sessions.map((s) => s.reading_id))
+    return new Set([...ids].flatMap((id) => [...stillInPages(sessions.filter((s) => s.reading_id === id), db.readings[id])]))
+  }, [sessions, db.readings])
   if (!view) return <Navigate to="/" replace />
   const { book, mine, theirs } = view
   /** The times one of you finished it before reading it again, oldest first. */
@@ -212,7 +219,7 @@ export function BookPage() {
                   session={session}
                   own={own}
                   name={own ? 'Tú' : (partner?.name ?? '')}
-                  unit={db.readings[session.reading_id]?.unit ?? 'paginas'}
+                  unit={inPages.has(session.id) ? 'paginas' : (db.readings[session.reading_id]?.unit ?? 'paginas')}
                   onFix={() => setFixing(session)}
                 />
               )
@@ -227,7 +234,7 @@ export function BookPage() {
       )}
 
       <Sheet open={!!fixing} onClose={() => setFixing(null)} title="Corregir la velada">
-        {fixing && mine && <FixEvening session={fixing} reading={db.readings[fixing.reading_id] ?? mine} onDone={() => setFixing(null)} />}
+        {fixing && mine && <FixEvening session={fixing} reading={db.readings[fixing.reading_id] ?? mine} inPages={inPages.has(fixing.id)} onDone={() => setFixing(null)} />}
       </Sheet>
 
       <Sheet open={open === 'start'} onClose={close} title={book.title}>
@@ -259,9 +266,9 @@ export function BookPage() {
             book={book}
             partner={partner?.name ?? null}
             pending={open === 'finishing'}
-            onDone={() => {
+            onDone={(evening) => {
               close()
-              toast('Ya está en la estantería')
+              toast(evening ? 'Velada guardada. Ya está en la estantería' : 'Ya está en la estantería')
             }}
           />
         )}
@@ -361,9 +368,9 @@ function whereText(reading: Reading, second: boolean, before = 0): string {
     return `${second ? 'lo terminaste' : 'lo terminó'}${before ? ' otra vez' : ''}${reading.finished_on ? ` el ${fmtDay(reading.finished_on)}` : ''}`
   }
   if (reading.status === 'pendiente') return `${second ? 'lo tienes' : 'lo tiene'} por leer`
-  if (reading.status === 'dejado') return `${second ? 'lo dejaste' : 'lo dejó'} en la ${fmtPosition(reading)}`
+  if (reading.status === 'dejado') return `${second ? 'lo dejaste' : 'lo dejó'} en ${withArticle(fmtPosition(reading))}`
   const again = before ? ` · ${second ? 'tu' : 'su'} ${ORDINALS[before] ?? 'enésima'} vez` : ''
-  return `${second ? 'vas' : 'va'} por la ${fmtProgress(reading)}${again}`
+  return `${second ? 'vas' : 'va'} por ${withArticle(fmtProgress(reading))}${again}`
 }
 
 interface EveningProps {
@@ -421,23 +428,24 @@ function Evening({ session, own, name, unit, onFix }: EveningProps) {
   )
 }
 
-/** A saved evening, corrected: the page, the minutes and the place. */
-function FixEvening({ session, reading, onDone }: { session: Session; reading: Reading; onDone: () => void }) {
+/** A saved evening, corrected: the page, the minutes and the place. `inPages`: in a book counted by % since. */
+function FixEvening({ session, reading, inPages, onDone }: { session: Session; reading: Reading; inPages: boolean; onDone: () => void }) {
   const [position, setPosition] = useState(session.to_pos)
   const [minutes, setMinutes] = useState(session.minutes ?? 0)
   const [place, setPlace] = useState<string | null>(session.place)
   const [today] = useState(() => nightOf(new Date()))
   const [day, setDay] = useState(session.day)
-  const percent = reading.unit === 'porcentaje'
+  const percent = reading.unit === 'porcentaje' && !inPages
   return (
     <div className="flex flex-col gap-6 pt-2">
       <DayField value={day} onChange={setDay} today={today} />
       <NumberDial
         value={position}
         onChange={setPosition}
-        max={reading.total}
+        // It may have been read in an edition with more pages.
+        max={inPages ? PAGES_MAX : Math.max(reading.total, session.to_pos)}
         label={percent ? 'Porcentaje al que llegaste' : 'Página a la que llegaste'}
-        suffix={percent ? '% del libro' : `de ${reading.total} páginas`}
+        suffix={percent ? '% del libro' : inPages ? 'en páginas, como lo contabas' : `de ${reading.total} páginas`}
       />
       <div className="flex items-start justify-between gap-3">
         <span className="quiet pt-2.5">Leíste</span>
@@ -510,9 +518,13 @@ function Log({ reading, onDone }: { reading: Reading; onDone: (finished: boolean
  * The last page: a rating and a closing note, both optional. Coming from «Lo he terminado» (`pending`) nothing
  * is saved yet: the book goes to the shelf, and the other hears of it, only on «Guardar».
  */
-function Finish({ reading, book, partner, pending, onDone }: { reading: Reading; book: Book; partner: string | null; pending: boolean; onDone: () => void }) {
+function Finish({ reading, book, partner, pending, onDone }: { reading: Reading; book: Book; partner: string | null; pending: boolean; onDone: (evening: boolean) => void }) {
   const [rating, setRating] = useState<number | null>(reading.rating)
-  const [note, setNote] = useState('')
+  const kept = draftName.review(reading.user_id, book.id)
+  const [note, setNote] = useState(() => draftOf(kept)?.body ?? '')
+  useEffect(() => {
+    keepDraft(kept, note.trim() ? { body: note } : null)
+  }, [kept, note])
   const [today] = useState(() => nightOf(new Date()))
   const [day, setDay] = useState(today)
   return (
@@ -544,10 +556,11 @@ function Finish({ reading, book, partner, pending, onDone }: { reading: Reading;
       <button
         className="btn btn-primary"
         onClick={() => {
-          if (pending) finishReading(reading, rating, day)
-          else rateReading(reading, rating)
+          const left = pending ? finishReading(reading, rating, day) : null
+          if (!pending) rateReading(reading, rating)
           if (note.trim()) leaveSlip({ book, kind: 'nota', page: null, body: note })
-          onDone()
+          keepDraft(kept, null)
+          onDone(!!left?.saved)
         }}
       >
         Guardar
@@ -672,13 +685,19 @@ function Size({ reading, onDone }: { reading: Reading; onDone: () => void }) {
           {tooMany && <p id="size-total-limit" className="mt-2 text-[15px] text-danger">Como mucho {PAGES_MAX.toLocaleString('es')} páginas.</p>}
         </div>
       )}
-      <p className="quiet text-[15px]">Tu marcapáginas se queda en el mismo punto del libro.</p>
+      <p className="quiet text-[15px]">
+        Tu marcapáginas se queda en el mismo punto del libro.
+        {unit !== reading.unit && ` Tus veladas también se pasan a ${unit === 'porcentaje' ? '%' : 'páginas'}, redondeadas.`}
+      </p>
       <button
         className="btn btn-primary"
         disabled={!valid}
         onClick={() => {
-          resizeReading(reading, unit, unit === 'porcentaje' ? 100 : count)
+          const resized = resizeReading(reading, unit, unit === 'porcentaje' ? 100 : count)
           onDone()
+          if (unit !== reading.unit) {
+            toast(`Ahora lo cuentas por ${unit === 'porcentaje' ? '%' : 'páginas'}`, { label: 'Deshacer', run: () => restoreSize(resized) })
+          }
         }}
       >
         Guardar

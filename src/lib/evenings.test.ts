@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  chooseCandle, editSession, finishReading, lightCandle, pauseCandle, removeSession, resizeReading, restoreSession, resumeCandle, saveEvening, setDates, setStatus,
+  addBook, chooseCandle, editSession, finishReading, lightCandle, openBook, pauseCandle, placeBookmark, removeSession, resizeReading, restoreReading,
+  restoreSession, restoreSize, resumeCandle, saveEvening, setDates, setStatus,
 } from './actions'
 import { pausedOvernight } from './model'
 import type { Book, Profile, Reading } from './types'
 import { closeStore, getDb, openStore, save } from './sync/store'
 import type { Remote } from './sync/remote'
+import { stillInPages } from './thread'
 import { whichNight } from './time'
 
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }))
@@ -185,7 +187,8 @@ describe('una velada apuntada tarde', () => {
     read(150)
     read(200, '2026-11-15')
     expect([thread()[1], reading().position]).toEqual(['60–150', 150])
-    resizeReading(reading(), 'porcentaje', 100)
+    // As it was done before: the bookmark was converted, and its evenings were not.
+    save('readings', { ...reading(), unit: 'porcentaje', total: 100, position: 50 })
     read(70)
     read(40, '2026-11-13')
     expect(thread().slice(-2)).toEqual(['60–150', '50–70'])
@@ -216,7 +219,164 @@ describe('corregir una velada', () => {
   })
 })
 
+describe('cambiar cómo se cuenta un libro', () => {
+  it('sus veladas pasan a % con el marcapáginas, siguen el hilo, y se puede deshacer', () => {
+    read(150)
+    read(211)
+    const resized = resizeReading(reading(), 'porcentaje', 100)
+    expect([thread(), reading().position]).toEqual([['20–50', '50–70'], 70])
+    restoreSize(resized)
+    expect([thread(), reading().unit, reading().total, reading().position]).toEqual([['60–150', '150–211'], 'paginas', 300, 211])
+  })
+
+  it('si se ha leído después, deshacer no toca nada', () => {
+    read(150)
+    const resized = resizeReading(reading(), 'porcentaje', 100)
+    read(60)
+    restoreSize(resized)
+    expect([thread(), reading().unit, reading().position]).toEqual([['20–50', '50–60'], 'porcentaje', 60])
+  })
+
+  it('con otras páginas, las veladas conservan las que se apuntaron', () => {
+    read(150)
+    resizeReading(reading(), 'paginas', 400)
+    expect([thread(), reading().position]).toEqual([['60–150'], 200])
+  })
+
+  it('las que se quedaron en páginas se reconocen, y al volver a páginas siguen exactas', () => {
+    const first = read(90)
+    const second = read(210)
+    save('readings', { ...reading(), unit: 'porcentaje', total: 100, position: 70 })
+    const third = read(80)
+    const evenings = [third, second, first]
+    expect(stillInPages(evenings, reading())).toEqual(new Set([first.id, second.id]))
+    expect(stillInPages(evenings, { unit: 'paginas' })).toEqual(new Set())
+    resizeReading(reading(), 'paginas', 300)
+    expect([thread(), reading().position]).toEqual([['60–90', '90–210', '210–240'], 240])
+  })
+
+  it('corregir otra cosa de una velada no le recorta las páginas', () => {
+    const inPages = read(210)
+    save('readings', { ...reading(), unit: 'porcentaje', total: 100, position: 70 })
+    editSession(inPages, { position: 210, minutes: 30, place: 'en la cama' })
+    expect([thread(), getDb().sessions[inPages.id].place]).toEqual([['60–210'], 'en la cama'])
+    editSession(getDb().sessions[inPages.id], { position: 215, minutes: 30, place: null })
+    expect([thread(), reading().position]).toEqual([['60–215'], 70])
+  })
+
+  it('tampoco si ahora la edición tiene menos páginas', () => {
+    const before = read(280)
+    resizeReading(reading(), 'paginas', 250)
+    editSession(before, { position: 280, minutes: 30, place: 'en la cama' })
+    expect(thread()).toEqual(['60–280'])
+  })
+})
+
+describe('la vela cuando se hace otra cosa con los libros', () => {
+  beforeEach(() => {
+    lightCandle(reading())
+    at('2026-11-17T21:50:00Z')
+  })
+  const saved = () => Object.values(getDb().sessions).filter((s) => !s.deleted_at).map((s) => [s.reading_id, s.day, s.minutes])
+
+  it('apuntar otro libro la deja como estaba, encendida o en pausa', () => {
+    const other = () => saveEvening({ reading: getDb().readings.r2, position: 80, minutes: 5, place: null, startedAt: null })
+    other()
+    expect([me().candle_lit_at, me().candle_reading_id]).toEqual(['2026-11-17T21:00:00.000Z', 'r1'])
+    pauseCandle()
+    other()
+    expect([me().candle_lit_at, me().candle_paused_at]).toEqual(['2026-11-17T21:00:00.000Z', '2026-11-17T21:50:00.000Z'])
+  })
+
+  it('apuntar su propio libro la apaga', () => {
+    read(80)
+    expect(me().candle_lit_at).toBeNull()
+  })
+
+  it('terminar el libro guarda antes su velada, hasta el final', () => {
+    const left = finishReading(reading(), 5)
+    expect(left?.saved).toMatchObject({ day: '2026-11-17', minutes: 50, from_pos: 60, to_pos: 300 })
+    expect(me().candle_lit_at).toBeNull()
+    expect(reading()).toMatchObject({ status: 'terminado', position: 300, finished_on: '2026-11-17', rating: 5 })
+  })
+
+  it('si se terminó otro día, esa velada no llega al final', () => {
+    expect(finishReading(reading(), null, '2026-11-15')?.saved).toMatchObject({ day: '2026-11-17', minutes: 50, from_pos: 60, to_pos: 60 })
+    expect(reading().position).toBe(300)
+  })
+
+  it('dejarlo o guardarlo para más adelante también guarda la velada, y deshacer la quita y vuelve a encender', () => {
+    for (const status of ['dejado', 'pendiente', 'terminado'] as const) {
+      const before = reading()
+      const left = setStatus(before, status)
+      expect([saved(), reading().status, me().candle_lit_at]).toEqual([[['r1', '2026-11-17', 50]], status, null])
+      restoreReading(before, left)
+      expect([saved(), me().candle_lit_at, me().candle_reading_id]).toEqual([[], '2026-11-17T21:00:00.000Z', 'r1'])
+      expect(reading()).toMatchObject({ status: 'leyendo', position: 60, finished_on: null })
+    }
+  })
+
+  it('una olvidada o recién encendida se apaga sin inventar nada', () => {
+    at('2026-11-18T09:00:00Z')
+    const before = reading()
+    const left = setStatus(before, 'terminado')
+    expect([left?.saved, saved(), me().candle_lit_at]).toEqual([null, [], null])
+    restoreReading(before, left)
+    expect(me().candle_lit_at).toBe('2026-11-17T21:00:00.000Z')
+    save('profiles', { ...me(), candle_lit_at: new Date(Date.now() - 20_000).toISOString() })
+    expect([finishReading(reading(), null)?.saved, saved(), me().candle_lit_at]).toEqual([null, [], null])
+  })
+
+  it('la que se quedó en pausa otra noche se guarda en la suya, y lo de después conserva sus páginas', () => {
+    pauseCandle()
+    at('2026-11-20T20:00:00Z')
+    read(300)
+    finishReading(reading(), null)
+    expect(saved().sort()).toEqual([['r1', '2026-11-17', 50], ['r1', '2026-11-20', 30]])
+    expect([thread(), reading().position, me().candle_lit_at]).toEqual([['60–60', '60–300'], 300, null])
+  })
+
+  it('terminar otro libro no la toca', () => {
+    expect(finishReading(getDb().readings.r2, null)).toBeNull()
+    expect([saved(), me().candle_lit_at]).toEqual([[], '2026-11-17T21:00:00.000Z'])
+  })
+})
+
+describe('entre las doce y las cuatro', () => {
+  const placed = (status: 'leyendo' | 'terminado') =>
+    placeBookmark(addBook({ title: status, author: '', cover_url: null, pages: 10, year: null, isbn: null }), { status, unit: 'paginas', total: 10, finishedYear: 2026 })
+
+  it('un libro se empieza y se termina en la noche que sigue abierta', () => {
+    at('2026-11-18T00:30:00Z')
+    expect([placed('leyendo').started_on, placed('terminado').finished_on]).toEqual(['2026-11-17', '2026-11-17'])
+    save('readings', { ...reading(), status: 'pendiente', started_on: null })
+    expect(openBook(reading()).started_on).toBe('2026-11-17')
+  })
+
+  it('y su fecha se puede corregir sin esperar', () => {
+    at('2026-11-18T00:30:00Z')
+    const { id, finished_on } = placed('terminado')
+    setDates(getDb().readings[id], '2026-11-10', finished_on!)
+    expect(getDb().readings[id].started_on).toBe('2026-11-10')
+  })
+
+  it('en Nochevieja sigue siendo del año que termina', () => {
+    at('2027-01-01T00:30:00Z')
+    expect(placed('terminado').finished_on).toBe('2026-12-31')
+  })
+})
+
 describe('cuándo se terminó', () => {
+  it('con una vela olvidada, la noche de su velada', () => {
+    at('2026-12-31T21:00:00Z')
+    lightCandle(reading())
+    const litAt = me().candle_lit_at
+    at('2027-01-01T10:00:00Z')
+    const evening = saveEvening({ reading: reading(), position: 300, minutes: 40, place: null, startedAt: litAt })
+    finishReading(reading(), null, evening.day)
+    expect(reading().finished_on).toBe('2026-12-31')
+  })
+
   it('se dice al cambiar el estado, y hoy si no se dice nada', () => {
     setStatus(reading(), 'terminado', '2024-05-03')
     setStatus(getDb().readings.r2, 'terminado')

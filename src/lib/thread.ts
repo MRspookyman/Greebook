@@ -31,8 +31,18 @@ export function beganAt(session: Session, before: Session | undefined, total: nu
 }
 
 /**
- * Whether the evenings from this one on follow one another up to the bookmark. Changing how a book is counted
- * converts its bookmark but not its evenings, and the thread breaks there: before that, they are other units.
+ * The evenings still in pages in a book now counted by %: changing how a book is counted did not always convert
+ * them. One past 100 gives itself away, and the ones before it are in pages too.
+ */
+export function stillInPages(evenings: Session[], reading: Pick<Reading, 'unit'>): Set<string> {
+  if (reading.unit !== 'porcentaje') return new Set()
+  const sorted = [...evenings].sort(order)
+  return new Set(sorted.slice(0, sorted.findLastIndex(({ to_pos }) => to_pos > 100) + 1).map(({ id }) => id))
+}
+
+/**
+ * Whether the evenings from this one on follow one another up to the bookmark. In a book whose pages were
+ * changed, or with evenings still in other units, the thread breaks there.
  */
 export function reachesBookmark(evenings: Session[], from: Session, reading: Pick<Reading, 'position'>): boolean {
   let next = reading.position

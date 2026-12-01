@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { finishReading, lightCandle, openBook, restoreReading, setStatus } from './actions'
-import { bookViews } from './model'
+import { bookViews, pile, shelves } from './model'
 import type { Book, Profile, Reading } from './types'
 import { closeStore, getDb, openStore, save } from './sync/store'
 import type { Remote } from './sync/remote'
@@ -61,6 +61,30 @@ describe('volver a leer un libro', () => {
     restoreReading(finished)
     expect(view().mine?.id).toBe('r1')
     expect(view().myPast).toBeUndefined()
+  })
+
+  it('«Para más adelante» lo pone en la pila desde el principio, y sigue en su año con sus estrellas', () => {
+    setStatus(finished, 'pendiente')
+    expect(getDb().readings.r1).toEqual(expect.objectContaining({ status: 'terminado', finished_on: '2024-05-03', rating: 4, position: 300 }))
+    expect(view().mine).toMatchObject({ status: 'pendiente', position: 0, started_on: null, finished_on: null, rating: null })
+    expect([pile([view()]).length, shelves([view()]).map(({ year }) => year)]).toEqual([1, [2024]])
+    expect(openBook(view().mine!)).toMatchObject({ status: 'leyendo', position: 0, started_on: '2026-11-20' })
+    expect(Object.keys(getDb().readings)).toHaveLength(2)
+  })
+
+  it('y se puede deshacer', () => {
+    setStatus(finished, 'pendiente')
+    restoreReading(finished)
+    expect([view().mine?.id, view().mine?.status, view().myPast]).toEqual(['r1', 'terminado', undefined])
+  })
+
+  it('uno que se quedó en la última página sin estar terminado empieza desde el principio', () => {
+    for (const status of ['pendiente', 'dejado'] as const) {
+      save('readings', { ...finished, status, finished_on: null })
+      expect(openBook(getDb().readings.r1)).toMatchObject({ id: 'r1', status: 'leyendo', position: 0 })
+    }
+    save('readings', { ...finished, status: 'dejado', finished_on: null, position: 120 })
+    expect(openBook(getDb().readings.r1).position).toBe(120)
   })
 
   it('la vela de un libro terminado se enciende para la relectura', () => {
