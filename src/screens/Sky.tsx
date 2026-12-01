@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
-import { eveningOf, MOON, moonName, moonPhase, SKY_H, SKY_W, skyFor, skyYears, starNights } from '@/lib/sky'
+import { Link, useSearchParams } from 'react-router'
+import { eveningOf, MOON, moonName, moonPhase, SKY_H, SKY_W, skyFor, skyLabel, skyYears, starNights } from '@/lib/sky'
 import { live, serverKnows } from '@/lib/model'
 import { fmtDay, fmtMinutes, nightOf } from '@/lib/time'
 import { fmtDegrees, nowLine, thenLine, usePastWeather, useWeather, weatherOf } from '@/lib/weather'
@@ -8,15 +8,6 @@ import { useNow, usePeople } from '@/session'
 import { Back } from '@/ui/icons'
 import { useBack } from '@/ui/useBack'
 import { Moon, Spark } from '@/ui/WindowScene'
-
-/** A book's title as it is written under its figure, and where it fits between the edges of the sky. */
-const TITLE_MAX = 29
-const LETTER = 6.1
-function label(title: string, x: number): { text: string; x: number } {
-  const text = title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1).trimEnd()}…` : title
-  const half = (text.length * LETTER) / 2 + 4
-  return { text, x: Math.max(half, Math.min(SKY_W - half, x)) }
-}
 
 /** How near a star a finger has to land, in the sky's own units. */
 const REACH = 30
@@ -36,11 +27,14 @@ export function Sky() {
   const back = useBack()
   const tonight = nightOf(new Date(now))
   const thisYear = Number(tonight.slice(0, 4))
-  const [year, setYear] = useState(thisYear)
+  const [params] = useSearchParams()
+  /** The one picked here, or the one asked for (`?anyo=`, from its letter). */
+  const [picked, setYear] = useState(() => Number(params.get('anyo')) || thisYear)
   const [chosen, setChosen] = useState<string | null>(null)
   const other = partner?.id ?? null
   const nights = useMemo(() => starNights(live(db.sessions), me.id, other), [db.sessions, me.id, other])
   const years = skyYears(nights, thisYear)
+  const year = years.includes(picked) ? picked : thisYear
   const { stars, figures } = useMemo(() => skyFor(db, me.id, other, year), [db, me.id, other, year])
   const at = stars.findIndex((star) => star.day === chosen)
   const star = stars[at]
@@ -106,7 +100,7 @@ export function Sky() {
           <Moon at={eveningOf(tonight)} x={MOON.x} y={MOON.y} r={MOON.r} color="#e3d29a" dark="#1b3227" south={south} />
           {figures.map((figure) => {
             const on = star?.book === figure.book
-            const name = label(figure.title, figure.x)
+            const name = skyLabel(figure.title, figure.x)
             return (
               <g key={figure.book}>
                 <path

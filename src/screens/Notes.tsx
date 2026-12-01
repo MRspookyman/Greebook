@@ -16,6 +16,8 @@ import { Sheet } from '@/ui/Sheet'
 import { CoverPapers } from '@/ui/Shelf'
 import { SlipPaper } from '@/ui/SlipPaper'
 import { ThingSheet, type Looking } from '@/ui/ThingSheet'
+import { TuckedSlip } from '@/ui/TuckedSlip'
+import { useTucked } from '@/ui/useTucked'
 import { WriteSlip } from '@/ui/WriteSlip'
 
 interface Filters {
@@ -255,6 +257,8 @@ function Listed({ slip, view, onEdit, onLook }: ListedProps) {
   const own = slip.user_id === me.id
   const color = own ? 'var(--me)' : 'var(--you)'
   const place = slipPlace(slip, view?.mine ?? (own ? undefined : view?.theirs))
+  const { isTucked, look } = useTucked()
+  if (isTucked(slip)) return <TuckedSlip slip={slip} own={own} name={name} place={place} onLook={() => look(slip)} />
   if (slip.kind !== 'cosa') {
     return (
       <SlipPaper

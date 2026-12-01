@@ -6,6 +6,7 @@ import {
 } from '@/lib/actions'
 import { bookViews, byNewest, fmtPosition, fmtProgress, isLit, live, isNext, progressOf, tally } from '@/lib/model'
 import { PAGES_MAX } from '@/lib/limits'
+import { ORDINALS } from '@/lib/reread'
 import { stopsOf } from '@/lib/slips'
 import { askForCandleNotice } from '@/lib/ongoing'
 import { fmtDay, fmtMinutes, nightOf } from '@/lib/time'
@@ -353,8 +354,6 @@ export function BookPage() {
 
 /** A bookmark only shows on the line once the book has been opened. */
 const present = (reading?: Reading) => (reading && reading.status !== 'pendiente' ? reading : undefined)
-
-const ORDINALS = ['primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta']
 
 /** «vas por la página 142 de 600», «lo terminó el 3 de mayo»; read before, «… · tu segunda vez». */
 function whereText(reading: Reading, second: boolean, before = 0): string {

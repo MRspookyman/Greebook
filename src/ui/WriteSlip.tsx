@@ -9,6 +9,8 @@ interface Props {
   partner: Profile | null
   /** Writing what the whole book was for me (a review), not a note on a page. */
   review?: boolean
+  /** The page it goes on, already decided: next to something that is there. */
+  beside?: number
   /** An existing slip of mine to change instead. */
   editing?: Slip
   onDone: () => void
@@ -18,10 +20,10 @@ interface Props {
  * Writing a note in a book: about a page, a passage, a sentence you copy, or the whole book. It can be for the
  * other one or for yourself; both of you can always read it.
  */
-export function WriteSlip({ book, mine, partner, review: asked = false, editing, onDone }: Props) {
+export function WriteSlip({ book, mine, partner, review: asked = false, beside, editing, onDone }: Props) {
   const review = asked || (!!editing && editing.at == null)
   const [body, setBody] = useState(editing?.body ?? '')
-  const [page, setPage] = useState(mine && mine.position > 0 ? String(mine.position) : '')
+  const [page, setPage] = useState(beside != null ? String(beside) : mine && mine.position > 0 ? String(mine.position) : '')
   const [confirming, setConfirming] = useState(false)
   const percent = mine?.unit === 'porcentaje'
   const total = mine?.total ?? book.pages ?? 0
@@ -64,7 +66,7 @@ export function WriteSlip({ book, mine, partner, review: asked = false, editing,
         />
       </div>
 
-      {!editing && !review && (
+      {!editing && !review && beside == null && (
         <label className="flex items-center gap-3">
           <span>{percent ? 'En el' : 'En la página'}</span>
           <input
@@ -108,7 +110,7 @@ export function WriteSlip({ book, mine, partner, review: asked = false, editing,
       )}
 
       <button className="btn btn-primary" disabled={!body.trim() || invalidPage || missingPage} onClick={save}>
-        {editing || review ? 'Guardar' : 'Dejarla en el libro'}
+        {editing || review ? 'Guardar' : beside != null ? 'Dejarla al lado' : 'Dejarla en el libro'}
       </button>
 
       {editing &&

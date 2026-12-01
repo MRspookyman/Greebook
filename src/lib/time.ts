@@ -32,6 +32,12 @@ const MONTHS = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
 ]
+/** «9 FEB 2024», as a library stamps it. */
+export function fmtStamp(day: string): string {
+  const d = parseDay(day)
+  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
+}
+
 const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
 
 /** «10 de noviembre», with the year only when it isn't this one. */

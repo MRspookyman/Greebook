@@ -1,5 +1,6 @@
 import { bookViews, finishedReadings, live, shelves, tally, type BookView } from './model'
 import { nightsOf, sharedNights } from './nights'
+import { canSee } from './slips'
 import type { Db, Slip } from './types'
 
 /**
@@ -23,6 +24,8 @@ export interface Letter {
   place: string | null
   /** The month (0–11) with most nights, once there are enough to tell. */
   month: number | null
+  /** The things left between pages that year that are no longer a surprise for anyone, oldest first. */
+  things: Slip[]
   /** Notes left between pages that year. */
   notes: number
   /** The ones that got a heart, oldest first: only what I can read. */
@@ -41,7 +44,13 @@ export function letterFor(db: Db, me: string, year: number): Letter | null {
   const slips = live(db.slips).filter(
     (slip) => (slip.kind === 'nota' || slip.kind === 'cita') && slip.at != null && slip.created_at.startsWith(prefix) && !db.books[slip.book_id]?.deleted_at,
   )
-  if (!books.length && !sessions.length && !slips.length) return null
+  const things = live(db.slips)
+    .filter(
+      (slip) =>
+        slip.kind === 'cosa' && slip.at != null && slip.created_at.startsWith(prefix) && canSee(slip, me) && (!partner || !!slip.seen_at) && !db.books[slip.book_id]?.deleted_at,
+    )
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+  if (!books.length && !sessions.length && !slips.length && !things.length) return null
 
   const { nights, minutes, place } = tally(sessions)
   const shared = sharedNights(nightsOf(sessions, me), nightsOf(sessions, partner))
@@ -63,6 +72,7 @@ export function letterFor(db: Db, me: string, year: number): Letter | null {
     place,
     // One month standing out needs a few nights and no tie.
     month: most >= 3 && perMonth.filter((count) => count === most).length === 1 ? perMonth.indexOf(most) : null,
+    things,
     notes: slips.length,
     loved: slips.filter((slip) => slip.loved && slip.body != null && !slip.locked).sort((a, b) => a.created_at.localeCompare(b.created_at)),
   }

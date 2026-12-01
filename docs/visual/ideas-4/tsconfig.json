@@ -1,0 +1,7 @@
+{
+  "extends": "../../../tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../../node_modules/.tmp/ideas-4-mockup.tsbuildinfo"
+  },
+  "include": ["./*.ts", "./*.tsx"]
+}

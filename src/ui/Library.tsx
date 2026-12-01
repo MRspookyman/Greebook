@@ -1,13 +1,12 @@
-import { useId, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useId, type ReactNode } from 'react'
 import { toggleFolded, useFolded } from '@/lib/folded'
 import { isNext, type BookView } from '@/lib/model'
 import { setShelfView, type ShelfView } from '@/lib/shelfView'
 import type { Profile } from '@/lib/types'
 import { Cover } from './Book'
-import { Fold } from './Fold'
 import { Chevron, Covers, Spines } from './icons'
-import { Wax } from './Who'
+import { Plank, Shelf, type ShelfItem } from './Shelf'
+import { Wax, type Person } from './Who'
 
 export function ShelfViewSwitch({ view }: { view: ShelfView }) {
   return (
@@ -76,99 +75,80 @@ export function ShelfCabinet({ id, title, summary, open, controls, archive, chil
   )
 }
 
-function ShelfSprig() {
-  return (
-    <svg className="shelf-next-sprig" viewBox="0 0 80 120" fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M36 114c-10-34-9-62 8-94M31 93C14 90 10 76 13 66c13 4 19 15 18 27ZM31 73c18-2 28-15 28-27-15 3-26 13-28 27ZM36 52C21 49 17 36 20 26c13 4 17 15 16 26ZM42 32c15-3 21-15 19-25-13 5-18 13-19 25Z" />
-        <path d="M35 111c12-12 25-18 35-20M52 97c-2-10 3-19 11-22 3 11-1 18-11 22Z" opacity=".6" />
-      </g>
-    </svg>
-  )
-}
-
-/** Every pending book keeps its owner and next-reading marks, even with multiple books or no partner. */
-export function PendingBooks({
-  books,
-  partner,
-  searching,
-}: {
+interface PendingProps {
+  /** Those of both, in the order of the pile. */
   books: BookView[]
   partner: Profile | null
   searching: boolean
-}) {
+  view: ShelfView
+  item: (view: BookView) => ShelfItem
+  onTake: (view: BookView) => void
+}
+
+/**
+ * «Por leer»: the books nobody has begun, on the shelf like the rest. What each of you will read next faces out on
+ * its own plank; then the ones you both want to read, mine, and theirs.
+ */
+export function PendingShelf({ books, partner, searching, view, item, onTake }: PendingProps) {
   if (!books.length) return null
+  const waits = (reading: BookView['mine']) => reading?.status === 'pendiente'
+  const isNextOf = ({ mine, theirs }: BookView): Person[] => [...(partner && isNext(theirs) ? (['you'] as const) : []), ...(isNext(mine) ? (['me'] as const) : [])]
+  const next = books.filter((one) => isNextOf(one).length > 0)
+  const rest = books.filter((one) => !next.includes(one))
+  const groups: Array<[label: string, wax: Person[], books: BookView[]]> = partner
+    ? [
+        ['Los dos', ['you', 'me'], rest.filter((one) => waits(one.mine) && waits(one.theirs))],
+        ['Tú', ['me'], rest.filter((one) => waits(one.mine) && !waits(one.theirs))],
+        [partner.name, ['you'], rest.filter((one) => !waits(one.mine))],
+      ]
+    : [['', [], rest]]
   return (
-    <Fold
-      id="estanteria:porleer"
-      open={searching}
-      className="shelf-waiting"
-      header={
-        <span className="shelf-waiting-heading">
-          <span className="shelf-waiting-title">Por descubrir…</span>
-          <span className="shelf-waiting-count">
-            {books.length} {books.length === 1 ? 'libro por leer' : 'libros por leer'}
-          </span>
-        </span>
-      }
-    >
-      <div className="shelf-pending-list">
-        {books.map((view) => {
-          const mine = view.mine?.status === 'pendiente'
-          const theirs = partner && view.theirs?.status === 'pendiente'
-          return (
-            <Link
-              key={view.book.id}
-              to={`/libro/${view.book.id}`}
-              className="shelf-next-book"
-              style={{ '--pending-wax': mine ? 'var(--me)' : 'var(--you)' } as CSSProperties}
-            >
-              <span className="shelf-next-cover">
-                <Cover book={view.book} width={77} />
-              </span>
-              <span className="shelf-next-copy">
-                <span className="shelf-next-owner">
-                  <span className="shelf-dots">
-                    {mine && <Wax who="me" size={9} />}
-                    {theirs && <Wax who="you" size={9} />}
-                  </span>
-                  <span>
-                    {mine && theirs
-                      ? 'En vuestra pila'
-                      : mine
-                        ? 'En tu pila'
-                        : partner
-                          ? `En la pila de ${partner.name}`
-                          : 'Por leer'}
-                  </span>
-                </span>
-                <strong>{view.book.title}</strong>
-                {view.book.author && <em>{view.book.author}</em>}
-                {(isNext(view.mine) || (partner && isNext(view.theirs))) && (
-                  <span className="shelf-next-marks">
-                    {isNext(view.mine) && (
-                      <span>
-                        <Wax who="me" size={9} />
-                        Tu siguiente lectura
-                      </span>
-                    )}
-                    {partner && isNext(view.theirs) && (
-                      <span>
-                        <Wax who="you" size={9} />
-                        La siguiente de {partner.name}
-                      </span>
-                    )}
-                  </span>
-                )}
-                <span className="shelf-next-action">
-                  Abrir el libro <span aria-hidden>↗</span>
-                </span>
-              </span>
-              <ShelfSprig />
-            </Link>
-          )
-        })}
-      </div>
-    </Fold>
+    <div className="mt-7">
+      <ShelfCabinet
+        id="estanteria:porleer"
+        title="Por leer"
+        summary={books.length === 1 ? 'un libro' : `${books.length} libros`}
+        open={searching}
+        controls={<ShelfViewSwitch view={view} />}
+      >
+        <div className="pile">
+          {next.length > 0 && (
+            <div className="shelf-bay">
+              <div className="pile-next">
+                {next.map((one) => {
+                  const whose = isNextOf(one)
+                  const said = whose.length > 1 ? 'El siguiente de los dos' : whose[0] === 'me' ? 'Tu siguiente' : `El siguiente de ${partner?.name}`
+                  return (
+                    <button key={one.book.id} type="button" aria-label={`${said}: ${one.book.title}${one.book.author ? `, de ${one.book.author}` : ''}`} onClick={() => onTake(one)}>
+                      <small>
+                        <span className="shelf-dots">{whose.map((who) => <Wax key={who} who={who} size={9} />)}</span>
+                        <span>{said}</span>
+                      </small>
+                      <Cover book={one.book} width={104} />
+                    </button>
+                  )
+                })}
+              </div>
+              <Plank />
+            </div>
+          )}
+          {groups.map(
+            ([label, wax, group]) =>
+              group.length > 0 && (
+                <div key={label}>
+                  {label && (
+                    <h3 className="pile-group">
+                      <span className="shelf-dots">{wax.map((who) => <Wax key={who} who={who} size={10} />)}</span>
+                      <span className="min-w-0 truncate">{label}</span>
+                      <small>{group.length}</small>
+                    </h3>
+                  )}
+                  <Shelf items={group.map(item)} view={view} onOpen={(book) => onTake(group.find((one) => one.book.id === book.id)!)} />
+                </div>
+              ),
+          )}
+        </div>
+      </ShelfCabinet>
+    </div>
   )
 }

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { chooseCandle, lightCandle } from '@/lib/actions'
+import { chooseCandle, lightCandle, markNext, openBook, placeBookmark, removeBookmark, restoreReading } from '@/lib/actions'
 import {
-  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isPaused, matchesText, pausedOvernight, sortViews, live, nightstand, pile, burnedMs, progressOf, shelves, standGroups,
+  bookViews, candleForgotten, candleReading, dropped, fmtPosition, heldBy, isBurning, isLit, isNext, isPaused, matchesText, pausedOvernight, sortViews, live, nightstand, pile, burnedMs, progressOf, shelves, standGroups,
   minutesTonight, waxAfter, type BookView, type ShelfOrder, type Whose,
 } from '@/lib/model'
 import { lastNights, nightsLine, nightsOf, sharedNights } from '@/lib/nights'
@@ -21,7 +21,7 @@ import { isAnniversary, nowLine, seasonOf, useWeather, weatherOf } from '@/lib/w
 import { anniversaryCandle, togetherNow, togetherTimes, yearCandles } from '@/lib/together'
 import { wearOfAll } from '@/lib/wear'
 import { capital, fmtDay, fmtMinutes, fmtToday, nightOf, parseDay, whichNight } from '@/lib/time'
-import type { Book, Profile } from '@/lib/types'
+import type { Book, Profile, Reading } from '@/lib/types'
 import { letterYears } from '@/lib/letter'
 import { memoryFor, memoryLine } from '@/lib/memory'
 import { usePeople, useNow, useSession, useWink } from '@/session'
@@ -32,7 +32,7 @@ import { ReadingStillLife } from '@/ui/RoomArt'
 import { heightOf, SharedCandle, waxesOf } from '@/ui/SharedCandle'
 import { WindowScene } from '@/ui/WindowScene'
 import { Chevron, Flame, Paper, Plus, Spines, Search, More } from '@/ui/icons'
-import { PendingBooks, ShelfCabinet, ShelfViewSwitch } from '@/ui/Library'
+import { PendingShelf, ShelfCabinet, ShelfViewSwitch } from '@/ui/Library'
 import { useShelfView } from '@/lib/shelfView'
 import { Plank, Shelf, type ShelfItem } from '@/ui/Shelf'
 import { Fold } from '@/ui/Fold'
@@ -250,11 +250,37 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
   const open = (book: Book) => navigate(`/libro/${book.id}`)
   const shelfView = useShelfView()
   /** The book pulled halfway out of the shelf to look at its cover. */
-  const [peek, setPeek] = useState<BookView | null>(null)
+  const [peeked, setPeek] = useState<BookView | null>(null)
+  const peek = (peeked && views.find((view) => view.book.id === peeked.book.id)) ?? null
   const peekReview = peek ? reviewsOf(db, peek.book.id).findLast((slip) => slip.user_id === me.id)?.body : null
   /** What there is to leaf through in it. */
   const peekStops = peek ? stopsOf(db, peek.book.id, peek.mine ?? peek.theirs) : []
   const peekNew = peekStops.reduce((sum, stop) => sum + stop.slips.filter((slip) => isNew(slip, me.id)).length, 0)
+  /** Nobody is reading it yet: it can be begun, be my next one, or be joined, without going into it. */
+  const heldAs = peek && !peek.mine ? peek.theirs : peek?.mine
+  const toRead = heldAs?.status === 'pendiente'
+  const begin = (reading: Reading) => {
+    setPeek(null)
+    openBook(reading)
+    toast('Está en la mesita', { label: 'Deshacer', run: () => restoreReading(reading) })
+  }
+  const beNext = (reading: Reading) => {
+    const next = !isNext(reading)
+    setPeek(null)
+    markNext(reading, next)
+    toast(next ? 'Será tu siguiente' : 'Vuelve con los demás')
+  }
+  const join = ({ book, theirs }: BookView) => {
+    const pages = book.pages ?? (theirs?.unit === 'paginas' ? theirs.total : null)
+    // Without its pages there is nothing to count by: they are asked for in the book.
+    if (!pages) {
+      navigate(`/libro/${book.id}?unirme=1`)
+      return
+    }
+    setPeek(null)
+    const reading = placeBookmark(book, { status: 'pendiente', unit: 'paginas', total: pages })
+    toast('Ahora queréis leerlo los dos', { label: 'Deshacer', run: () => removeBookmark(reading) })
+  }
   /** The book whose state is being changed. */
   const [statusFor, setStatusFor] = useState<BookView | null>(null)
   // By their spines you first pull a book out to see its cover; facing out, you already see it.
@@ -271,7 +297,7 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
         : reading.status === 'leyendo'
           ? `${second ? 'vas' : 'va'} por la ${fmtPosition(reading)}`
           : reading.status === 'pendiente'
-            ? `${second ? 'lo tienes' : 'lo tiene'} por leer`
+            ? isNext(reading) ? `lo ${second ? 'leerás' : 'leerá'} a continuación` : `${second ? 'lo tienes' : 'lo tiene'} por leer`
             : `${second ? 'lo dejaste' : 'lo dejó'} a medias`
   const nightsIn = (year: number) => new Set(sessions.filter((s) => s.day.startsWith(String(year))).map((s) => s.day)).size
   const empty = !stand.length && !allPending.length && !allYears.length
@@ -677,7 +703,14 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
         )}
         {!together && years[0] && yearShelf(years[0], true)}
 
-        <PendingBooks books={pending} partner={partner} searching={searching} />
+        <PendingShelf
+          books={pending}
+          partner={partner}
+          searching={searching}
+          view={shelfView}
+          item={(view) => ({ book: view.book, ribbons: ribbons(view, (s) => s === 'pendiente'), wear: wear?.get(view.book.id) })}
+          onTake={setPeek}
+        />
 
         {!together && years.slice(1).map(year => yearShelf(year, false))}
 
@@ -800,16 +833,25 @@ export function Room({ section }: { section: 'velas' | 'mesilla' | 'estanteria' 
             )}
             {peekReview && <p className="line-clamp-4 text-left text-[16.5px] leading-snug italic">«{peekReview}»</p>}
             <div className="flex w-full flex-col gap-2">
+              {toRead && peek.mine && (
+                <>
+                  <button className="btn btn-primary w-full" onClick={() => begin(peek.mine!)}>Empezar a leerlo</button>
+                  <button className="btn btn-soft w-full" onClick={() => beNext(peek.mine!)}>
+                    {isNext(peek.mine) ? 'Ya no es mi siguiente' : 'Que sea mi siguiente'}
+                  </button>
+                </>
+              )}
+              {toRead && !peek.mine && <button className="btn btn-primary w-full" onClick={() => join(peek)}>Yo también quiero leerlo</button>}
               {peekStops.length > 0 && (
-                <Link to={`/hojear/${peek.book.id}`} className="btn btn-primary w-full">
+                <Link to={`/hojear/${peek.book.id}`} className={`btn w-full ${toRead ? 'btn-soft' : 'btn-primary'}`}>
                   <Paper size={20} /> Hojear lo que {partner ? 'dejasteis' : 'dejaste'}
                 </Link>
               )}
               {peekNew > 0 && <p className="text-[15.5px] text-flame-ink">{peekNew === 1 ? 'Hay algo por descubrir' : `Hay ${peekNew} cosas por descubrir`}</p>}
-              <button className={`btn w-full ${peekStops.length ? 'btn-soft' : 'btn-primary'}`} onClick={() => open(peek.book)}>
+              <button className={`btn ${toRead ? 'btn-text self-center' : `w-full ${peekStops.length ? 'btn-soft' : 'btn-primary'}`}`} onClick={() => open(peek.book)}>
                 Abrir el libro
               </button>
-              {peek.mine && (
+              {peek.mine && !toRead && (
                 <button
                   className="btn btn-text self-center"
                   onClick={() => {

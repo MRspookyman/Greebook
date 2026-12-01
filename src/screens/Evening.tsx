@@ -4,6 +4,7 @@ import { burnedMinutes, finishReading, leaveEmber, openSlip, pauseCandle, resume
 import { canLeaveEmber, emberCaught } from '@/lib/ember'
 import { fractionOf } from '@/lib/lock'
 import { guessPosition, paceOf } from '@/lib/pace'
+import { comesBack, ORDINALS, readingAgain } from '@/lib/reread'
 import { fmtAgo, putRecallAway, recallFor, recallPutAway, type Recall } from '@/lib/recall'
 import { slipPlace } from '@/lib/slips'
 import { sync } from '@/lib/sync/store'
@@ -27,6 +28,7 @@ import { PlaceField } from '@/ui/PlaceField'
 import { toast } from '@/ui/toast'
 import { useBack } from '@/ui/useBack'
 import { Wax } from '@/ui/Who'
+import { BackThen } from './BackThen'
 
 interface Farewell {
   /** «Buenas noches» or «Hasta luego», decided when the candle goes out. */
@@ -40,6 +42,8 @@ interface Farewell {
   finished: boolean
   /** Hidden notes of theirs that this evening's pages have just uncovered. */
   found?: string[]
+  /** What was left in those pages another time I read the book, and its bookmark of this time. */
+  then?: { ids: string[]; reading: Reading }
   saved: boolean
   /** What was left of the candle when it was blown out: it stays that way while it smokes. */
   wax: number
@@ -59,6 +63,8 @@ export function Evening() {
   const [farewell, setFarewell] = useState<Farewell | null>(null)
   /** The goodbye has been said and there are notes to hand over before leaving. */
   const [handing, setHanding] = useState(false)
+  /** What was new has been handed over: what is left is from another time. */
+  const [looking, setLooking] = useState(false)
   /** The things already taken out of the book and put back in it. */
   const [kept, setKept] = useState<string[]>([])
   /** Whether to leave the other an ember, asked once the candle is out; then, that it is left. */
@@ -93,8 +99,12 @@ export function Evening() {
   const theirsLit = isBurning(partner, now)
   const theirsPaused = isPaused(partner, now) && !pausedOvernight(partner, now)
 
+  const leaveNow = () => farewell && navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
+  if (farewell?.then && handing && (looking || !farewell.found?.length) && db.books[farewell.bookId]) {
+    return <BackThen book={db.books[farewell.bookId]} reading={farewell.then.reading} ids={farewell.then.ids} onDone={leaveNow} />
+  }
   if (farewell && handing && partner) {
-    const leaveNow = () => navigate(farewell.finished ? `/libro/${farewell.bookId}?cerrar=1` : `/libro/${farewell.bookId}#papeles`, { replace: true })
+    const next = () => (farewell.then ? setLooking(true) : leaveNow())
     const found = (farewell.found ?? []).map((id) => db.slips[id]).filter((slip) => slip && !slip.deleted_at)
     const notes = found.filter((slip) => slip.kind !== 'cosa')
     const things = found.filter((slip) => slip.kind === 'cosa' && !kept.includes(slip.id))
@@ -105,7 +115,7 @@ export function Evening() {
     if (thing && foundIn) {
       const keepIt = () => {
         setKept([...kept, thing.id])
-        if (things.length === 1 && !notes.length) leaveNow()
+        if (things.length === 1 && !notes.length) next()
       }
       return (
         <main className="night fixed inset-0 overflow-y-auto overscroll-contain px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 34px)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
@@ -159,7 +169,7 @@ export function Evening() {
             </div>
           ))}
           <p className="quiet text-center text-[15.5px]">Se quedan en el libro, cada una en su página.</p>
-          <button className="btn btn-primary" autoFocus onClick={leaveNow}>
+          <button className="btn btn-primary" autoFocus onClick={next}>
             Seguir
           </button>
         </div>
@@ -179,8 +189,8 @@ export function Evening() {
     if (result.saved && !forgotten && !result.night && canLeaveEmber(me, partner, sessions, Date.now())) setEmber('asking')
     else setTimeout(() => goOn(result), 3000)
   }
-  const goOn = (result: Pick<Farewell, 'found' | 'finished' | 'bookId'>) => {
-    if (result.found?.length) setHanding(true)
+  const goOn = (result: Pick<Farewell, 'found' | 'then' | 'finished' | 'bookId'>) => {
+    if (result.found?.length || result.then) setHanding(true)
     else navigate(result.finished ? `/libro/${result.bookId}?cerrar=1` : '/', { replace: true })
   }
   const giveEmber = (result: Farewell) => {
@@ -196,6 +206,7 @@ export function Evening() {
     goOn(result)
   }
 
+  const again = open ? readingAgain(db, me.id, open.reading.book_id) : null
   const reminder = open && !asking && !forgotten && !overnight && recall && !recallPutAway(open.reading, open.litAt) ? recall : null
   const putAway = () => {
     if (!open || !reminder) return
@@ -297,6 +308,9 @@ export function Evening() {
                 )}
                 {!forgotten && !paused && partner && theirsLit && (
                   <p className="mt-4 text-[17px] text-flame-ink">{partner.name} también está leyendo. Toca su vela para un guiño.</p>
+                )}
+                {again && !reminder && !forgotten && !paused && !(partner && (theirsLit || emberCaught(me, partner, now))) && (
+                  <p className="quiet mt-4 text-[17px]">Es tu {ORDINALS[again.before] ?? 'enésima'} vez con este libro.</p>
                 )}
                 {reminder && (
                   <RecallNote recall={reminder} reading={open.reading} onDone={putAway} />
@@ -429,6 +443,8 @@ function Snuff({ reading, litAt, burned, forgotten, night, onDone }: { reading: 
       .filter((s) => s.book_id === reading.book_id && s.user_id !== me.id && s.hidden && s.at != null && !s.seen_at && s.at > from && s.at <= to)
       .sort((a, b) => a.at! - b.at!)
       .map((s) => s.id)
+    // Before the bookmark moves: it is then that they are still ahead.
+    const then = comesBack(db, reading, reading.position, position).map((slip) => slip.id)
     const saved = saveEvening({ reading, position, minutes, place, startedAt: litAt })
     if (position >= reading.total) finishReading(reading, reading.rating, night ?? undefined)
     onDone({
@@ -440,6 +456,7 @@ function Snuff({ reading, litAt, burned, forgotten, night, onDone }: { reading: 
       finished: position >= reading.total,
       saved: true,
       found,
+      ...(then.length ? { then: { ids: then, reading } } : {}),
     })
     // The server is the one that hands their text over: ask now, not at the next tick.
     if (found.length) void sync()

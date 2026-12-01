@@ -1,9 +1,10 @@
-import { useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router'
 import { openSlip } from '@/lib/actions'
 import { fractionOf } from '@/lib/lock'
 import { bookViews, fmtPosition } from '@/lib/model'
 import { isLeftBy, LEFT_BY } from '@/lib/noteBooks'
+import { fmtThen } from '@/lib/reread'
 import { canSee, isNew, stopsOf, thingName } from '@/lib/slips'
 import { fmtDay, isoDate } from '@/lib/time'
 import type { Slip } from '@/lib/types'
@@ -15,15 +16,10 @@ import { PrintedPage } from '@/ui/PrintedPage'
 import { Sheet } from '@/ui/Sheet'
 import { ThingSheet, type Looking } from '@/ui/ThingSheet'
 import { useBack } from '@/ui/useBack'
+import { useBookWidth } from '@/ui/useBookWidth'
 import { useLeaf } from '@/ui/useLeaf'
+import { useTucked } from '@/ui/useTucked'
 import { WriteSlip } from '@/ui/WriteSlip'
-
-const onResize = (listener: () => void) => {
-  window.addEventListener('resize', listener)
-  return () => window.removeEventListener('resize', listener)
-}
-/** As big a book as fits between the title and the line of its pages; never too small to read, even if it has to scroll. */
-const bookWidth = () => Math.round(Math.max(230, Math.min(window.innerWidth * 0.82, 370, (window.innerHeight - 290) / 1.5)))
 
 const day = (iso: string) => fmtDay(isoDate(new Date(iso)))
 /** «p. 96» → «96»; «36 %» stays. */
@@ -31,17 +27,16 @@ const folio = (place: string) => place.replace('p. ', '')
 
 /**
  * «Hojear»: a book with only the pages where something was left, notes and things together. It is taken from the
- * shelf or from «Las notas», where it can come with only some of it (`?de=`). What is still hidden has its page
- * too, but closed.
+ * shelf or from «Las notas», where it can come with only some of it (`?de=`), or opened straight at the page of
+ * something (`?en=`). What is still hidden, or tucked away while I read it again, has its page too, but closed.
  */
 export function LeafThrough() {
   const { bookId = '' } = useParams()
   const [params, setParams] = useSearchParams()
   const { db, me, partner } = usePeople()
   const back = useBack()
-  const width = useSyncExternalStore(onResize, bookWidth)
-  /** 0 is its cover. */
-  const [page, setPage] = useState(0)
+  const width = useBookWidth(290)
+  const { isTucked, look } = useTucked()
   const [looking, setLooking] = useState<Looking | null>(null)
   const [editing, setEditing] = useState<Slip | null>(null)
 
@@ -55,6 +50,8 @@ export function LeafThrough() {
     () => (part ? all.map((stop) => ({ ...stop, slips: stop.slips.filter((slip) => some.has(slip.id)) })).filter(({ slips }) => slips.length > 0) : all),
     [all, part, some],
   )
+  /** 0 is its cover. */
+  const [page, setPage] = useState(() => 1 + stops.findIndex(({ slips }) => slips.some((slip) => slip.id === params.get('en'))))
   const last = stops.length
   const leaf = useLeaf({
     at: Math.min(page, last),
@@ -94,6 +91,7 @@ export function LeafThrough() {
               own={slip.user_id === me.id}
               fresh={isNew(slip, me.id)}
               closed={!canSee(slip, me.id)}
+              tucked={isTucked(slip)}
               name={partner?.name ?? 'Tu pareja'}
               alone={!partner}
               picture={db.photos[slip.id]?.data}
@@ -101,6 +99,7 @@ export function LeafThrough() {
               where={mine?.status === 'leyendo' ? (mine.unit === 'porcentaje' ? `Vas por el ${fmtPosition(mine)}.` : `Vas por la ${mine.position}.`) : ''}
               onLook={() => setLooking({ id: slip.id, inside: isNew(slip, me.id) })}
               onEdit={() => setEditing(slip)}
+              onEarly={() => look(slip)}
             />
           ))}
         </div>
@@ -153,7 +152,7 @@ export function LeafThrough() {
       </div>
 
       <footer>
-        {/* A dot for each note and a diamond for each thing (hollow while it is hidden from me). The pages are evenly
+        {/* A dot for each note and a diamond for each thing (hollow while it is closed to me). The pages are evenly
             apart, so each can be touched however close they are in the book. */}
         <div
           className="leafing-line"
@@ -169,7 +168,7 @@ export function LeafThrough() {
             <span key={slips[0].id} className="leafing-marks" data-here={near === index + 1} style={{ left: left(index) }}>
               {slips.slice(0, 3).map((slip) => {
                 const color = slip.user_id === me.id ? 'var(--me)' : 'var(--you)'
-                return <b key={slip.id} data-thing={slip.kind === 'cosa'} style={{ borderColor: color, background: canSee(slip, me.id) ? color : 'var(--bg)' }} />
+                return <b key={slip.id} data-thing={slip.kind === 'cosa'} style={{ borderColor: color, background: canSee(slip, me.id) && !isTucked(slip) ? color : 'var(--bg)' }} />
               })}
             </span>
           ))}
@@ -204,6 +203,8 @@ interface LeftProps {
   fresh: boolean
   /** Hidden from me (or still on its way to this phone). */
   closed: boolean
+  /** From another time I read it, and still ahead this time. */
+  tucked: boolean
   name: string
   alone: boolean
   picture?: string
@@ -212,10 +213,12 @@ interface LeftProps {
   where: string
   onLook: () => void
   onEdit: () => void
+  /** Looking at what is tucked away before its page. */
+  onEarly: () => void
 }
 
 /** Something on the page where it was left. */
-function Left({ slip, own, fresh, closed, name, alone, picture, scale, where, onLook, onEdit }: LeftProps) {
+function Left({ slip, own, fresh, closed, tucked, name, alone, picture, scale, where, onLook, onEdit, onEarly }: LeftProps) {
   const { thing } = slip
   const color = own ? 'var(--me)' : 'var(--you)'
   if (closed) {
@@ -227,6 +230,18 @@ function Left({ slip, own, fresh, closed, name, alone, picture, scale, where, on
           <span>{slip.kind === 'cosa' ? 'Lo' : 'La'} encontrarás al llegar. {where}</span>
         </p>
       </div>
+    )
+  }
+  if (tucked) {
+    return (
+      <button type="button" className="leafing-folded" onClick={onEarly}>
+        <Lock size={20} />
+        <p>
+          {own ? 'Tú' : name}, {fmtThen(slip.created_at)}
+          <span>Volverá cuando llegues. {where}</span>
+          <span className="underline underline-offset-4">{thing ? 'Verlo' : 'Verla'} ya</span>
+        </p>
+      </button>
     )
   }
   if (fresh && thing) {

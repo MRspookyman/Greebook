@@ -13,6 +13,8 @@ import { Sheet } from '@/ui/Sheet'
 import { SlipPaper } from '@/ui/SlipPaper'
 import { Stars } from '@/ui/Stars'
 import { ThingSheet, type Looking } from '@/ui/ThingSheet'
+import { TuckedSlip } from '@/ui/TuckedSlip'
+import { useTucked } from '@/ui/useTucked'
 import { Wax, type Person } from '@/ui/Who'
 import { WriteSlip } from '@/ui/WriteSlip'
 
@@ -107,13 +109,18 @@ export function BookSlips({ view }: { view: BookView }) {
   const things = useMemo(() => thingsOf(db, book.id), [db, book.id])
   const [leaving, setLeaving] = useState(false)
   const [looking, setLooking] = useState<Looking | null>(null)
+  const { isTucked, look } = useTucked()
   const name = partner?.name ?? 'Tu pareja'
 
   const place = (reading?: BookView['mine']) =>
     reading && reading.status !== 'pendiente' ? fractionOf(reading.position, reading.total) : null
   const myAt = place(mine)
   const theirAt = partner ? place(theirs) : null
-  const readable = (slip: Slip) => canSee(slip, me.id)
+  const readable = (slip: Slip) => canSee(slip, me.id) && !isTucked(slip)
+  const tucked = (slip: Slip) => {
+    const own = slip.user_id === me.id
+    return <TuckedSlip slip={slip} own={own} name={name} place={slipPlace(slip, mine)} onLook={() => look(slip)} />
+  }
   const inView = things.filter(readable)
   const further = things.filter((slip) => !inView.includes(slip))
   const marks = [...papers, ...things]
@@ -142,7 +149,7 @@ export function BookSlips({ view }: { view: BookView }) {
 
         {marks.length > 0 && (
           <div className="mb-4">
-            {/* The book as a line: a dot where each note sits and a diamond for each thing (hollow while it is hidden from me), and a ribbon for each bookmark. */}
+            {/* The book as a line: a dot where each note sits and a diamond for each thing (hollow while it is hidden from me or tucked away), and a ribbon for each bookmark. */}
             <div className="relative h-9" aria-hidden>
               <div className="absolute inset-x-0 top-[22px] h-[3px] rounded-full bg-rule" />
               {myAt != null && <div className="absolute top-[22px] left-0 h-[3px] rounded-full bg-ink/30" style={{ width: `${myAt * 100}%` }} />}
@@ -213,7 +220,7 @@ export function BookSlips({ view }: { view: BookView }) {
         )}
         {further.length > 0 && (
           <ul className="mb-4 flex flex-col gap-2.5">
-            {further.map((slip) => (
+            {further.map((slip) => isTucked(slip) ? <li key={slip.id}>{tucked(slip)}</li> : (
               <li key={slip.id} className="note note-closed flex items-center gap-3">
                 <span aria-hidden className="absolute inset-y-0 left-0 w-[6px]" style={{ background: 'var(--you)' }} />
                 <Lock size={18} className="flex-none opacity-50" />
@@ -233,17 +240,19 @@ export function BookSlips({ view }: { view: BookView }) {
               return [
                 i === here && marker,
                 <li key={slip.id}>
-                  <SlipPaper
-                    slip={slip}
-                    mine={own}
-                    author={own ? 'Tú' : name}
-                    other={name}
-                    color={own ? 'var(--me)' : 'var(--you)'}
-                    place={slipPlace(slip, mine ?? (own ? undefined : theirs))}
-                    onOpen={() => openSlip(slip)}
-                    onLove={(loved) => openSlip(slip, loved)}
-                    onEdit={() => setWriting({ editing: slip })}
-                  />
+                  {isTucked(slip) ? tucked(slip) : (
+                    <SlipPaper
+                      slip={slip}
+                      mine={own}
+                      author={own ? 'Tú' : name}
+                      other={name}
+                      color={own ? 'var(--me)' : 'var(--you)'}
+                      place={slipPlace(slip, mine ?? (own ? undefined : theirs))}
+                      onOpen={() => openSlip(slip)}
+                      onLove={(loved) => openSlip(slip, loved)}
+                      onEdit={() => setWriting({ editing: slip })}
+                    />
+                  )}
                 </li>,
               ]
             })}

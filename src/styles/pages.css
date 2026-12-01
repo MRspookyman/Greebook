@@ -549,6 +549,226 @@
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
 }
 
+/* ── La carta del año ── */
+.letter {
+  display: flex;
+  height: 100dvh;
+  min-height: 440px;
+  max-width: 576px;
+  flex-direction: column;
+  gap: 8px;
+  overflow-x: clip;
+  margin: auto;
+  padding: calc(env(safe-area-inset-top) + 8px) 18px calc(env(safe-area-inset-bottom) + 10px);
+}
+.letter > header,
+.letter > footer {
+  display: flex;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.letter > footer .icon-btn:disabled {
+  opacity: 0.3;
+}
+.letter-sheets {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.letter-sheets:active {
+  cursor: grabbing;
+}
+/* Letter paper is the same by day and by night, and so is its ink. */
+.letter-sheet {
+  --ink: #2b2a22;
+  --muted: #655c46;
+  --rule: #d9cdae;
+  --flame-ink: #8a4a0c;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  border-radius: 3px;
+  background:
+    linear-gradient(178deg, transparent 33%, rgb(110 85 40 / 0.1) 33.2%, transparent 34.4% 66%, rgb(110 85 40 / 0.1) 66.2%, transparent 67.4%),
+    #fbf5e4;
+  box-shadow: 0 14px 26px -18px rgb(30 25 10 / 0.8), 0 0 0 1px rgb(90 70 30 / 0.12);
+  color: var(--ink);
+  transform-origin: 0 100%;
+}
+.letter-sheet--under,
+.letter-sheet--under-two {
+  z-index: 0;
+  rotate: 1.1deg;
+}
+.letter-sheet--under-two {
+  rotate: -0.9deg;
+}
+.letter-sheet-in {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 28px 24px 36px;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.letter-sheet-in::-webkit-scrollbar {
+  display: none;
+}
+.letter-sheet-in > * {
+  flex: none;
+}
+/* What is short stands in the middle of its sheet; what is long begins at the top. */
+.letter-sheet-in::before,
+.letter-sheet-in::after {
+  content: '';
+  margin: auto;
+}
+.letter-sheet img {
+  -webkit-user-drag: none;
+}
+.letter-say {
+  font-size: 21px;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.letter-front,
+.letter-wax {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+}
+.letter-front h1 {
+  margin-top: -8px;
+  font-size: 68px;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.letter-wax {
+  --wick: #8d7a64;
+  align-items: center;
+}
+.letter-window {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  align-self: center;
+  overflow: hidden;
+  border: 7px solid #efe5c9;
+  border-radius: 160px 160px 4px 4px;
+  background: radial-gradient(90% 60% at 50% 35%, #1b3a2f, #0c1b16 80%);
+  box-shadow: 0 10px 18px -12px rgb(30 25 10 / 0.9), 0 0 0 1px rgb(90 70 30 / 0.25);
+}
+.letter-window svg {
+  display: block;
+  width: 100%;
+  padding: 34px 12px 8px;
+}
+.letter-star {
+  animation: letter-star 900ms var(--ease) both;
+}
+@keyframes letter-star {
+  from { opacity: 0; }
+}
+.letter-covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 18px 6px;
+}
+.letter-covers--small {
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 14px 6px;
+}
+.letter-covers a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+.letter-collage {
+  background: rgb(120 95 45 / 0.08);
+}
+.letter-collage a {
+  display: flex;
+  min-width: 44px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.letter-collage .collage-place {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.letter-note {
+  display: block;
+  border-left: 6px solid var(--wax);
+  border-radius: 2px;
+  padding: 14px 16px 10px;
+  background: #fffaf0;
+  box-shadow: 0 7px 14px -8px rgb(50 35 15 / 0.65), 0 0 0 1px rgb(80 60 25 / 0.08);
+  font-size: 17.5px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.letter-note > span {
+  white-space: pre-wrap;
+}
+.letter-note small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+.letter-note u {
+  flex: none;
+  text-underline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .letter-star {
+    animation: none;
+  }
+}
+
+/* ── Lo de entonces ── */
+.back-then {
+  background: radial-gradient(70% 46% at 50% 42%, color-mix(in oklab, var(--flame) 14%, transparent), transparent 78%);
+}
+.then-stamp {
+  align-self: flex-end;
+  border-block: 1.5px solid;
+  margin: -4px 2px 4px 0;
+  padding: 2px 5px 1px;
+  color: #564585;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+.leafing-left > .then-stamp:first-child {
+  rotate: 4deg;
+}
+
 /* What sticks out of a book on the shelf, with the wax of whoever left it; what is still to be found, further. */
 .spine-paper,
 .cover-paper {

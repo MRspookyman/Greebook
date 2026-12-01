@@ -46,6 +46,15 @@ export interface Sky {
   figures: Figure[]
 }
 
+/** A book's title as it is written under its figure, and where it fits between the edges of the sky. */
+const TITLE_MAX = 29
+const LETTER = 6.1
+export function skyLabel(title: string, x: number): { text: string; x: number } {
+  const text = title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1).trimEnd()}…` : title
+  const half = (text.length * LETTER) / 2 + 4
+  return { text, x: Math.max(half, Math.min(SKY_W - half, x)) }
+}
+
 /** Fewer stars than this don't draw anything. */
 const FIGURE_MIN = 3
 
