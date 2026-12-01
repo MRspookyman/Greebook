@@ -1,9 +1,11 @@
 /// <reference lib="webworker" />
-import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
+import { cacheNames, setCacheNameDetails } from 'workbox-core'
+import { addPlugins, cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
+import { brokenCopies, isRight } from './lib/shell'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<{ url: string; revision: string | null }> }
 
@@ -12,10 +14,37 @@ self.addEventListener('message', (event) => {
   const data: unknown = event.data
   if (typeof data === 'object' && data !== null && 'type' in data && data.type === 'SKIP_WAITING') void self.skipWaiting()
 })
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
 
+// Its own name: copies from before may have kept the page in place of the code, and nothing of theirs is reused.
+setCacheNameDetails({ prefix: 'greenbook' })
+
+// Unless the app can't even open: then nobody could ask, and there is nothing to interrupt.
+let stuck = false
+self.addEventListener('install', (event) =>
+  event.waitUntil(
+    (async () => {
+      stuck = (await brokenCopies(cacheNames.precache)).length > 0
+      if (stuck) await self.skipWaiting()
+    })(),
+  ),
+)
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim()
+      if (!stuck) return
+      // Not awaited: they can't load until this is active.
+      for (const client of await self.clients.matchAll({ type: 'window' })) void client.navigate(client.url).catch(() => {})
+    })(),
+  ),
+)
+
+const files = self.__WB_MANIFEST
+const version = new Set(files.map((file) => new URL(typeof file === 'string' ? file : file.url, self.location.origin).pathname))
+// If anything is not what it should be, this version is not kept at all: the one before stays, and it is tried again later.
+addPlugins([{ cacheWillUpdate: async ({ request, response }) => ((await isRight(request.url, response, version)) ? response : null) }])
 cleanupOutdatedCaches()
-precacheAndRoute(self.__WB_MANIFEST)
+precacheAndRoute(files)
 
 // The whole app is one page: every navigation gets the precached shell, also offline.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html')))

@@ -1,5 +1,6 @@
 import { createClient, FunctionsHttpError } from '@supabase/supabase-js'
 import type { Book, Profile, Reading, Session, Slip } from '../types'
+import { guardedFetch, keptUser, sessionKey } from './guard'
 import { RemoteError, type Remote } from './remote'
 
 const PAGE = 1000
@@ -14,7 +15,11 @@ function failure(error: { message: string }, status = 0): RemoteError {
 }
 
 export function create(): Remote {
-  const supabase = createClient(import.meta.env.VITE_SUPABASE_URL!, import.meta.env.VITE_SUPABASE_ANON_KEY!)
+  const url = import.meta.env.VITE_SUPABASE_URL!
+  const publicKey = import.meta.env.VITE_SUPABASE_ANON_KEY!
+  // Supabase's own place for it, said out loud because it is also read here.
+  const storageKey = sessionKey(url)
+  const supabase = createClient(url, publicKey, { auth: { storageKey }, global: { fetch: guardedFetch(publicKey) } })
   // Back from a «forgot password» link the client signs you in and says so once, perhaps before anyone listens.
   let recovering = false
   const recovery = new Set<() => void>()
@@ -46,11 +51,17 @@ export function create(): Remote {
     ensayo: false,
 
     async userId() {
+      // Renewing the session can take as long as the server does. Whose room this is, the phone already knows.
+      const kept = keptUser(storageKey)
+      if (kept) return kept
       const { data } = await supabase.auth.getSession()
       return data.session?.user.id ?? null
     },
     onAuth(listener) {
-      const { data } = supabase.auth.onAuthStateChange((_event, session) => listener(session?.user.id ?? null))
+      const { data } = supabase.auth.onAuthStateChange((event, session) => {
+        // With no server to renew it there is no session for now, but nobody has left.
+        listener(session?.user.id ?? (event === 'SIGNED_OUT' ? null : keptUser(storageKey)))
+      })
       return () => data.subscription.unsubscribe()
     },
     async signIn(email, password) {

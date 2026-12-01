@@ -13,6 +13,41 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Greenbook" />
     <title>Greenbook</title>
+    <script>
+      // If the app's code doesn't arrive, nothing else can say so. The copy of the app on this phone may be the one
+      // to blame: it is thrown away once, and loaded again. What you have written is kept elsewhere and stays.
+      ;(function () {
+        var KEY = 'gb.reparada'
+        function say() {
+          var root = document.getElementById('root')
+          if (!root || root.childElementCount) return
+          root.innerHTML =
+            '<main role="alert" style="max-width:26rem;margin:30vh auto 0;padding:0 28px;font:18px/1.45 Georgia,serif">' +
+            '<h1 style="font-size:30px;font-weight:400;line-height:1.15;margin:0 0 14px">No he podido abrir Greenbook</h1>' +
+            '<p style="margin:0 0 22px">Comprueba la conexión y prueba otra vez. Lo que ya está guardado en este móvil sigue aquí.</p>' +
+            '<button type="button" style="min-height:52px;border:0;border-radius:26px;padding:0 26px;background:#1f4a36;color:#fff;font:inherit">Volver a probar</button></main>'
+          root.querySelector('button').onclick = mend
+        }
+        function mend() {
+          function reload() { location.reload() }
+          if (!navigator.onLine || !('caches' in window)) return reload()
+          caches.keys().then(function (names) {
+            return Promise.all(names.filter(function (name) { return name.indexOf('-precache-') > 0 }).map(function (name) { return caches.delete(name) }))
+          }).then(reload, reload)
+        }
+        addEventListener('error', function (event) {
+          if (!event.target || event.target.tagName !== 'SCRIPT') return
+          var first = false
+          try {
+            first = Date.now() - Number(sessionStorage.getItem(KEY) || 0) > 60000
+            sessionStorage.setItem(KEY, String(Date.now()))
+          } catch (_) { /* Without it there is no telling, so it is only said. */ }
+          if (first && navigator.onLine) mend()
+          else addEventListener('DOMContentLoaded', say), say()
+        }, true)
+        setTimeout(say, 15000)
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

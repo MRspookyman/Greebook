@@ -26,10 +26,7 @@ import { Sky } from '@/screens/Sky'
 import { MistedGlass } from '@/screens/MistedGlass'
 import { OurCandle } from '@/screens/OurCandle'
 import { LeafThrough } from '@/screens/LeafThrough'
-
-function Blank() {
-  return <div className="min-h-dvh bg-bg" aria-busy="true" />
-}
+import { Starting } from '@/ui/Starting'
 
 /** Where each screen of the history was scrolled to, so «atrás» returns to the same place. */
 const scrolled = new Map<string, number>()
@@ -89,6 +86,8 @@ function BrowserAppearance() {
 
 export default function App() {
   const [remote, setRemote] = useState<Remote | null>(null)
+  /** The part of the app that talks to the server has not loaded. */
+  const [failed, setFailed] = useState(false)
   /** undefined while we don't know yet; null when signed out. */
   const [userId, setUserId] = useState<string | null | undefined>(undefined)
   /** Whose local copy is loaded and ready to show. */
@@ -99,7 +98,10 @@ export default function App() {
 
   useEffect(() => {
     let alive = true
-    void loadRemote().then((server) => alive && setRemote(server))
+    loadRemote().then(
+      (server) => alive && setRemote(server),
+      () => alive && setFailed(true),
+    )
     return () => {
       alive = false
     }
@@ -148,13 +150,13 @@ export default function App() {
     <BrowserRouter>
       <BrowserAppearance />
       {leaving || !remote || userId === undefined ? (
-        <Blank />
+        <Starting key="inicio" failed={failed} />
       ) : !userId ? (
         <Login remote={remote} />
       ) : recovering ? (
         <NewPassword remote={remote} onDone={recovered} />
       ) : !ready ? (
-        <Blank />
+        <Starting key="inicio" />
       ) : (
         <SessionContext.Provider value={{ remote, userId, signOut }}>
           <Gate userId={userId} />
@@ -216,7 +218,7 @@ function Gate({ userId }: { userId: string }) {
   // Nothing of yours stays on the lock screen of a phone you have signed out of.
   useEffect(() => () => void clearCandleNotice(), [])
 
-  if (!me && making) return <Blank />
+  if (!me && making) return <Starting />
   if (!me) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-5 px-7">
